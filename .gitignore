@@ -11,6 +11,7 @@ node_modules
 node_modules/
 .env
 .env.*
+.vercel
 dist
 dist/
 dist-ssr
