@@ -72,27 +72,34 @@ export default function DashboardView({
     hazardType?.toLowerCase().includes("rain") ? "mm" : "°C";
 
   const claimEvents = onChainEvents.filter((e) => e.type === "PayoutExecuted");
+  const activeCount = policies.filter((p) => p.active && !p.claimed && !(p.expiresAt > 0 && nowSec > p.expiresAt)).length;
+  const activeCoverTotal = policies
+    .filter((p) => p.active && !p.claimed && !(p.expiresAt > 0 && nowSec > p.expiresAt))
+    .reduce((sum, p) => sum + (Number(p.payoutAmount) || 0), 0);
+  const claimedTotal = policies
+    .filter((p) => p.claimed)
+    .reduce((sum, p) => sum + (Number(p.payoutAmount) || 0), 0);
 
   return (
-    <div className="space-y-6">
+    <div className="animate-fade-up space-y-6">
       {/* Sub-navigation + Summary KPIs */}
-      <div className="glass-card rounded-2xl p-5">
+      <div className="glass-card rounded-3xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-extrabold text-white sm:text-2xl">
               Policyholder Dashboard &amp; NFT Gallery
             </h1>
             <p className="mt-0.5 text-xs text-slate-400">
-              Manage active policies, inspect expiration windows, verify
-              soulbound ERC-721 certificates, and review on-chain settlements.
+              Inspect on-chain policies, check trigger eligibility, claim
+              payouts, and verify ERC-721 certificates.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 p-1">
+          <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-800 bg-[#070D1B] p-1">
             {[
-              { id: "policies", label: `Policies (${policies.length})` },
+              { id: "policies", label: `My Policies (${policies.length})` },
               { id: "nfts", label: `NFT Certificates (${certificates.length})` },
-              { id: "claims", label: `Claim History (${claimEvents.length})` },
+              { id: "claims", label: `Claims (${claimEvents.length})` },
               { id: "txs", label: `Transactions (${onChainEvents.length})` },
             ].map((tab) => (
               <button
@@ -101,7 +108,7 @@ export default function DashboardView({
                 onClick={() => setSubTab(tab.id)}
                 className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   subTab === tab.id
-                    ? "bg-[#E84142] text-white"
+                    ? "bg-emerald-500 text-slate-950"
                     : "text-slate-300 hover:bg-white/5 hover:text-white"
                 }`}
               >
@@ -110,13 +117,40 @@ export default function DashboardView({
             ))}
           </div>
         </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="glass-card-subtle rounded-2xl p-3.5">
+            <div className="text-[11px] text-slate-400">Active Policies</div>
+            <div className="mt-1 font-mono text-lg font-bold text-white">
+              {activeCount}
+            </div>
+          </div>
+          <div className="glass-card-subtle rounded-2xl p-3.5">
+            <div className="text-[11px] text-slate-400">Protected Cover</div>
+            <div className="mt-1 font-mono text-lg font-bold text-[#10B981]">
+              {activeCoverTotal.toFixed(4)} AVAX
+            </div>
+          </div>
+          <div className="glass-card-subtle rounded-2xl p-3.5">
+            <div className="text-[11px] text-slate-400">Settled Payouts</div>
+            <div className="mt-1 font-mono text-lg font-bold text-sky-300">
+              {claimedTotal.toFixed(4)} AVAX
+            </div>
+          </div>
+          <div className="glass-card-subtle rounded-2xl p-3.5">
+            <div className="text-[11px] text-slate-400">ERC-721 Owned</div>
+            <div className="mt-1 font-mono text-lg font-bold text-amber-300">
+              {certificates.length} NFTs
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* SubTab 1: Policies */}
       {subTab === "policies" && (
         <div className="glass-card rounded-2xl p-6">
           {!account && !sandboxMode ? (
-            <div className="rounded-xl border border-dashed border-white/15 bg-slate-900/40 p-10 text-center">
+            <div className="rounded-xl border border-dashed border-slate-700 bg-[#070D1B] p-10 text-center">
               <p className="text-sm font-semibold text-slate-200">
                 Connect your MetaMask wallet to inspect your on-chain policies
                 and ERC-721 certificates.
@@ -127,16 +161,16 @@ export default function DashboardView({
               </p>
             </div>
           ) : policies.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 bg-slate-900/40 p-10 text-center">
+            <div className="rounded-xl border border-dashed border-slate-700 bg-[#070D1B] p-10 text-center">
               <p className="text-sm font-semibold text-slate-200">
                 No policies found for this wallet yet.
               </p>
               <button
                 type="button"
                 onClick={onGoToMarketplace}
-                className="mt-4 cursor-pointer rounded-xl bg-[#E84142] px-4 py-2 text-xs font-bold text-white transition hover:brightness-110"
+                className="mt-4 cursor-pointer rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:brightness-110"
               >
-                Open Policy Marketplace
+                Protect Yourself Now
               </button>
             </div>
           ) : (
@@ -552,8 +586,8 @@ export default function DashboardView({
                             <span className="text-[10px] text-slate-400">
                               Claim Reference (Oracle Digest) &amp; Reading
                             </span>
-                            <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[10px] text-sky-300">
-                              <span className="truncate">
+                            <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2 font-mono text-[10px] text-sky-300">
+                              <span className="min-w-0 flex-1 truncate">
                                 {cert.attestationHash}
                               </span>
                               <span className="shrink-0 text-white">
@@ -567,8 +601,8 @@ export default function DashboardView({
                           <span className="text-[10px] text-slate-400">
                             NFT Contract &amp; Privacy Guard
                           </span>
-                          <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[10px] text-slate-300">
-                            <span className="truncate">
+                          <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2 font-mono text-[10px] text-slate-300">
+                            <span className="min-w-0 flex-1 truncate">
                               {CERTIFICATE_CONTRACT_ADDRESS}
                             </span>
                             <span className="shrink-0 text-[#10B981]">

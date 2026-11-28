@@ -45,8 +45,8 @@ export default function StepGuideBar({
                 step.done
                   ? "border-[#10B981]/35 bg-[#10B981]/10 text-emerald-100"
                   : isCurrent
-                    ? "border-[#E84142]/50 bg-[#E84142]/12 text-white"
-                    : "border-white/5 bg-slate-900/50 text-slate-400"
+                    ? "border-emerald-400/50 bg-emerald-500/12 text-white"
+                    : "border-slate-800 bg-[#070D1B] text-slate-400"
               }`}
             >
               {step.done ? (

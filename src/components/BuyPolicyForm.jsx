@@ -392,7 +392,7 @@ export default function BuyPolicyForm({
         <button
           type="submit"
           disabled={isBuying || isPaused}
-          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-5 py-3 text-sm font-bold text-white shadow-lg shadow-[#E84142]/25 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-5 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isBuying ? (
             <>

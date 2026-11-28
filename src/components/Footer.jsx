@@ -24,13 +24,15 @@ export default function Footer() {
     : SNOWTRACE_CERT_URL;
 
   return (
-    <footer className="border-t border-white/10 bg-[#0B0F19]/90 py-5 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
-        <div className="flex items-center gap-2">
-          <Shield className="h-4 w-4 text-[#E84142]" />
+    <footer className="border-t border-slate-800/80 bg-[#050A14]/95 py-6 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 text-xs text-slate-400 md:flex-row sm:px-6 lg:px-8">
+        <div className="flex items-center gap-2.5 text-center md:text-left">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 text-[#10B981] ring-1 ring-emerald-500/30">
+            <Shield className="h-3.5 w-3.5" />
+          </div>
           <span>
-            <strong className="text-slate-200">AvaShield</strong> · Climate
-            Protection. Automated. Transparent. Instant.
+            <strong className="text-slate-100">AvaShield Protocol</strong> · Climate
+            Protection. Automated. Transparent. Instant. · Avalanche Fuji (43113)
           </span>
         </div>
 

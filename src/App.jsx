@@ -26,6 +26,7 @@ import DashboardView from "./components/DashboardView";
 import TelemetryPoolView from "./components/TelemetryPoolView";
 import ArchitectureView from "./components/ArchitectureView";
 import JudgeGuideView from "./components/JudgeGuideView";
+import RiskPoolView from "./components/RiskPoolView";
 import ToastNotification from "./components/ToastNotification";
 import Footer from "./components/Footer";
 
@@ -1426,10 +1427,10 @@ export default function App() {
   const effectiveEvents = sandboxMode ? sandboxEvents : onChainEvents;
 
   return (
-    <div className="bg-cyber-grid relative min-h-screen overflow-x-hidden bg-[#0B0F19] text-slate-100">
+    <div className="bg-cyber-grid relative min-h-screen overflow-x-hidden bg-[#050A14] text-slate-100">
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 -left-32 h-[440px] w-[440px] rounded-full bg-[#E84142]/14 blur-[130px]" />
-        <div className="absolute top-1/3 -right-32 h-[420px] w-[420px] rounded-full bg-[#10B981]/12 blur-[140px]" />
+        <div className="absolute -top-40 -left-32 h-[440px] w-[440px] rounded-full bg-emerald-500/12 blur-[140px]" />
+        <div className="absolute top-1/3 -right-32 h-[420px] w-[420px] rounded-full bg-sky-500/10 blur-[140px]" />
       </div>
 
       <div className="relative z-10 flex min-h-screen flex-col">
@@ -1514,7 +1515,9 @@ export default function App() {
               poolStats={effectivePoolStats}
               onLaunchMarketplace={() => handleSelectTab("marketplace")}
               onOpenDashboard={() => handleSelectTab("dashboard")}
-              onOpenJudgeGuide={() => handleSelectTab("judge")}
+              onOpenTelemetry={() => handleSelectTab("telemetry")}
+              onOpenRiskPool={() => handleSelectTab("pool")}
+              onOpenTransparency={() => handleSelectTab("architecture")}
               onSelectCityAndOpenApp={(cityName) => {
                 setSelectedCity(cityName);
                 handleSelectTab("marketplace");
@@ -1579,12 +1582,9 @@ export default function App() {
               weatherError={weatherError}
               lastWeatherSync={lastWeatherSync}
               isLocating={isLocating}
-              poolStats={effectivePoolStats}
               oracleStatus={oracleStatus}
-              isFunding={isFunding}
               onDetectLocation={handleDetectLocation}
               onRefreshWeather={fetchAllWeather}
-              onFundPool={handleFundPool}
               onApplyRecommendationAndGoMarketplace={(
                 cityName,
                 hazardLabel,
@@ -1595,6 +1595,16 @@ export default function App() {
                 setThreshold(String(recThreshold));
                 handleSelectTab("marketplace");
               }}
+            />
+          )}
+
+          {activeTab === "pool" && (
+            <RiskPoolView
+              poolStats={effectivePoolStats}
+              onChainEvents={effectiveEvents}
+              isFunding={isFunding}
+              sandboxMode={sandboxMode}
+              onFundPool={handleFundPool}
             />
           )}
 
