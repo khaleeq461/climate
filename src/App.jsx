@@ -7,6 +7,11 @@ import {
   FUJI_NETWORK,
 } from "./contractConfig";
 import { HAZARD_TYPES, PAKISTAN_CITIES } from "./constants/climateData";
+import {
+  analyzeCityWeather,
+  fetchCityForecast,
+  resolveUserLocationDetails,
+} from "./utils/weatherAnalyzer";
 import Navbar from "./components/Navbar";
 import HeroStats from "./components/HeroStats";
 import BuyPolicyForm from "./components/BuyPolicyForm";
@@ -74,6 +79,27 @@ function parseEthersError(err) {
   );
 }
 
+const LIVE_LOCATION_STORAGE_KEY = "avashield_live_location";
+
+function loadSavedLocation() {
+  try {
+    const raw = localStorage.getItem(LIVE_LOCATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.name === "string" &&
+      typeof parsed.lat === "number" &&
+      typeof parsed.lon === "number"
+    ) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function formatClockTime() {
   return new Date().toLocaleTimeString([], {
     hour: "2-digit",
@@ -100,8 +126,18 @@ export default function App() {
   const [sandboxNextId, setSandboxNextId] = useState(1);
   const [activityLog, setActivityLog] = useState([]);
 
+  // Live detected GPS city state
+  const [detectedCity, setDetectedCity] = useState(() => loadSavedLocation());
+  const [isLocating, setIsLocating] = useState(false);
+
+  const monitoredCities = detectedCity
+    ? [detectedCity, ...PAKISTAN_CITIES]
+    : PAKISTAN_CITIES;
+
   // Buy form state
-  const [selectedCity, setSelectedCity] = useState(PAKISTAN_CITIES[0].name);
+  const [selectedCity, setSelectedCity] = useState(
+    () => loadSavedLocation()?.name || PAKISTAN_CITIES[0].name
+  );
   const [selectedHazard, setSelectedHazard] = useState(HAZARD_TYPES[0].label);
   const [threshold, setThreshold] = useState(
     String(HAZARD_TYPES[0].defaultThreshold)
@@ -145,58 +181,12 @@ export default function App() {
   const fetchAllWeather = useCallback(async () => {
     setWeatherLoading(true);
     setWeatherError("");
+    const citiesToFetch = detectedCity
+      ? [detectedCity, ...PAKISTAN_CITIES]
+      : PAKISTAN_CITIES;
     try {
       const results = await Promise.allSettled(
-        PAKISTAN_CITIES.map(async (city) => {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 8000);
-          try {
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,precipitation_sum&forecast_days=5&timezone=auto`;
-            const res = await fetch(url, { signal: controller.signal });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            const current = data?.current;
-            const dailyRaw = data?.daily;
-            const dailyTimes = Array.isArray(dailyRaw?.time) ? dailyRaw.time : [];
-            const dailyTemps = Array.isArray(dailyRaw?.temperature_2m_max)
-              ? dailyRaw.temperature_2m_max
-              : [];
-            const dailyRains = Array.isArray(dailyRaw?.precipitation_sum)
-              ? dailyRaw.precipitation_sum
-              : [];
-
-            const daily = dailyTimes.map((dateStr, idx) => ({
-              date: dateStr,
-              maxTemp:
-                typeof dailyTemps[idx] === "number" ? dailyTemps[idx] : null,
-              rainSum:
-                typeof dailyRains[idx] === "number" ? dailyRains[idx] : null,
-            }));
-
-            return {
-              name: city.name,
-              temperature:
-                typeof current?.temperature_2m === "number"
-                  ? current.temperature_2m
-                  : null,
-              humidity:
-                typeof current?.relative_humidity_2m === "number"
-                  ? current.relative_humidity_2m
-                  : null,
-              precipitation:
-                typeof current?.precipitation === "number"
-                  ? current.precipitation
-                  : null,
-              windSpeed:
-                typeof current?.wind_speed_10m === "number"
-                  ? current.wind_speed_10m
-                  : null,
-              daily,
-            };
-          } finally {
-            clearTimeout(timeoutId);
-          }
-        })
+        citiesToFetch.map((city) => fetchCityForecast(city))
       );
 
       const nextWeather = {};
@@ -222,7 +212,7 @@ export default function App() {
         setWeatherError(
           "Open-Meteo weather feed is temporarily unreachable. Policy actions remain available."
         );
-      } else if (successCount < PAKISTAN_CITIES.length) {
+      } else if (successCount < citiesToFetch.length) {
         setWeatherError(
           "Some city weather stations failed to respond; showing available readings."
         );
@@ -235,7 +225,84 @@ export default function App() {
     } finally {
       setWeatherLoading(false);
     }
-  }, []);
+  }, [detectedCity]);
+
+  const handleDetectLocation = useCallback(() => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      showToast({
+        type: "error",
+        title: "Geolocation Unsupported",
+        message: "Your browser does not support live GPS location detection.",
+      });
+      return;
+    }
+
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          const { latitude, longitude } = position.coords;
+          const cityObj = await resolveUserLocationDetails(latitude, longitude);
+          const weatherData = await fetchCityForecast(cityObj);
+          const weatherEntry = {
+            temperature: weatherData.temperature,
+            humidity: weatherData.humidity,
+            precipitation: weatherData.precipitation,
+            windSpeed: weatherData.windSpeed,
+            daily: weatherData.daily,
+          };
+          const analysis = analyzeCityWeather(cityObj, weatherEntry);
+
+          try {
+            localStorage.setItem(
+              LIVE_LOCATION_STORAGE_KEY,
+              JSON.stringify(cityObj)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+
+          setDetectedCity(cityObj);
+          setWeatherByCity((prev) => ({
+            ...prev,
+            [cityObj.name]: weatherEntry,
+          }));
+          setLastWeatherSync(formatClockTime());
+          setSelectedCity(cityObj.name);
+          setSelectedHazard(analysis.suggestedHazard);
+          setThreshold(String(analysis.suggestedThreshold));
+
+          showToast({
+            type: "success",
+            title: `Live Location Detected: ${cityObj.name}`,
+            message: `${weatherEntry.temperature ?? "--"}°C · Risk ${analysis.riskScore}/100 (${analysis.riskLevel}) · Recommended: ${analysis.suggestedHazard}`,
+          });
+        } catch (err) {
+          showToast({
+            type: "error",
+            title: "Location Weather Failed",
+            message:
+              err?.message || "Could not load Open-Meteo data for your coordinates.",
+          });
+        } finally {
+          setIsLocating(false);
+        }
+      },
+      (geoErr) => {
+        setIsLocating(false);
+        const msg =
+          geoErr.code === 1
+            ? "Location permission denied. Allow location access in your browser or select a city manually."
+            : "Unable to acquire your current GPS position. Please try again or pick a city.";
+        showToast({
+          type: "error",
+          title: "Location Detection Failed",
+          message: msg,
+        });
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }, [showToast]);
 
   const refreshContractData = useCallback(
     async (userAddress) => {
@@ -790,6 +857,7 @@ export default function App() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <BuyPolicyForm
+                cities={monitoredCities}
                 selectedCity={selectedCity}
                 onSelectCity={setSelectedCity}
                 selectedHazard={selectedHazard}
@@ -801,8 +869,10 @@ export default function App() {
                 poolBalance={effectivePoolBalance}
                 weatherByCity={weatherByCity}
                 weatherLoading={weatherLoading}
+                isLocating={isLocating}
                 isBuying={isBuying}
                 sandboxMode={sandboxMode}
+                onDetectLocation={handleDetectLocation}
                 onApplyPreset={handleApplyPreset}
                 onPurchasePolicy={handlePurchasePolicy}
               />
@@ -810,6 +880,7 @@ export default function App() {
 
             <div className="lg:col-span-7">
               <PoliciesPanel
+                cities={monitoredCities}
                 account={account}
                 sandboxMode={sandboxMode}
                 selectedCity={selectedCity}
@@ -824,8 +895,10 @@ export default function App() {
                 weatherLoading={weatherLoading}
                 weatherError={weatherError}
                 lastWeatherSync={lastWeatherSync}
+                isLocating={isLocating}
                 triggeringPolicyId={triggeringPolicyId}
                 activityLog={activityLog}
+                onDetectLocation={handleDetectLocation}
                 onRefreshWeather={fetchAllWeather}
                 onTriggerPayout={handleTriggerPayout}
               />

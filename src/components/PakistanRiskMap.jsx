@@ -60,12 +60,13 @@ const INDUS_PATH = INDUS_RIVER_COORDS.map(([lat, lon], idx) => {
 }).join(" ");
 
 export default function PakistanRiskMap({
+  cities = PAKISTAN_CITIES,
   selectedCity,
   onSelectCity,
   weatherByCity,
 }) {
   const activeCity =
-    PAKISTAN_CITIES.find((c) => c.name === selectedCity) || PAKISTAN_CITIES[0];
+    cities.find((c) => c.name === selectedCity) || cities[0];
   const activeWeather = weatherByCity[activeCity.name];
   const analysis = analyzeCityWeather(activeCity, activeWeather);
 
@@ -158,81 +159,102 @@ export default function PakistanRiskMap({
             />
 
             {/* City Beacons */}
-            {PAKISTAN_CITIES.map((city) => {
-              const { x, y } = projectCoords(city.lat, city.lon);
-              const isSelected = city.name === selectedCity;
-              const w = weatherByCity[city.name];
-              const tempLabel =
-                w && w.temperature !== null ? `${w.temperature}°` : "--";
-              const labelX = city.name === "Lahore" ? x + 10 : city.name === "Karachi" ? x - 10 : x + 10;
-              const anchor = city.name === "Karachi" ? "end" : "start";
+            {cities
+              .filter(
+                (city) =>
+                  !city.isUserLocation ||
+                  (city.lat >= 23.0 &&
+                    city.lat <= 37.8 &&
+                    city.lon >= 60.5 &&
+                    city.lon <= 78.0)
+              )
+              .map((city) => {
+                const { x, y } = projectCoords(city.lat, city.lon);
+                const isSelected = city.name === selectedCity;
+                const w = weatherByCity[city.name];
+                const tempLabel =
+                  w && w.temperature !== null ? `${w.temperature}°` : "--";
+                const labelX =
+                  city.name === "Karachi" ? x - 10 : x + 10;
+                const anchor = city.name === "Karachi" ? "end" : "start";
+                const dotColor = city.isUserLocation
+                  ? "#38BDF8"
+                  : isSelected
+                    ? "#E84142"
+                    : "#10B981";
 
-              return (
-                <g
-                  key={city.name}
-                  onClick={() => onSelectCity(city.name)}
-                  className="cursor-pointer"
-                >
-                  {isSelected && (
+                return (
+                  <g
+                    key={city.name}
+                    onClick={() => onSelectCity(city.name)}
+                    className="cursor-pointer"
+                  >
+                    {(isSelected || city.isUserLocation) && (
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r="14"
+                        fill="none"
+                        stroke={city.isUserLocation ? "#38BDF8" : "#E84142"}
+                        strokeWidth="1.5"
+                        opacity="0.7"
+                      >
+                        <animate
+                          attributeName="r"
+                          from="6"
+                          to="20"
+                          dur="2s"
+                          repeatCount="indefinite"
+                        />
+                        <animate
+                          attributeName="opacity"
+                          from="0.8"
+                          to="0"
+                          dur="2s"
+                          repeatCount="indefinite"
+                        />
+                      </circle>
+                    )}
+
                     <circle
                       cx={x}
                       cy={y}
-                      r="14"
-                      fill="none"
-                      stroke="#E84142"
-                      strokeWidth="1.5"
-                      opacity="0.7"
+                      r={isSelected ? 6 : 4.5}
+                      fill={dotColor}
+                      stroke="#0B0F19"
+                      strokeWidth="2"
+                    />
+
+                    <text
+                      x={labelX}
+                      y={y - 3}
+                      textAnchor={anchor}
+                      fill={isSelected ? "#FFFFFF" : "#CBD5E1"}
+                      fontSize="10.5"
+                      fontWeight={isSelected ? "700" : "600"}
+                      fontFamily="Plus Jakarta Sans, sans-serif"
                     >
-                      <animate
-                        attributeName="r"
-                        from="6"
-                        to="20"
-                        dur="2s"
-                        repeatCount="indefinite"
-                      />
-                      <animate
-                        attributeName="opacity"
-                        from="0.8"
-                        to="0"
-                        dur="2s"
-                        repeatCount="indefinite"
-                      />
-                    </circle>
-                  )}
-
-                  <circle
-                    cx={x}
-                    cy={y}
-                    r={isSelected ? 6 : 4.5}
-                    fill={isSelected ? "#E84142" : "#10B981"}
-                    stroke="#0B0F19"
-                    strokeWidth="2"
-                  />
-
-                  <text
-                    x={labelX}
-                    y={y - 3}
-                    textAnchor={anchor}
-                    fill={isSelected ? "#FFFFFF" : "#CBD5E1"}
-                    fontSize="10.5"
-                    fontWeight={isSelected ? "700" : "600"}
-                    fontFamily="Plus Jakarta Sans, sans-serif"
-                  >
-                    {city.name}
-                  </text>
-                  <text
-                    x={labelX}
-                    y={y + 10}
-                    textAnchor={anchor}
-                    fill={isSelected ? "#FDA4AF" : "#6EE7B7"}
-                    fontSize="9.5"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    {tempLabel}
-                  </text>
-                </g>
-              );
-            })}
+                      {city.name}
+                    </text>
+                    <text
+                      x={labelX}
+                      y={y + 10}
+                      textAnchor={anchor}
+                      fill={
+                        city.isUserLocation
+                          ? "#7DD3FC"
+                          : isSelected
+                            ? "#FDA4AF"
+                            : "#6EE7B7"
+                      }
+                      fontSize="9.5"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {tempLabel}
+                    </text>
+                  </g>
+                );
+              })}
 
             <text
               x="20"
@@ -241,7 +263,7 @@ export default function PakistanRiskMap({
               fontSize="9"
               fontFamily="JetBrains Mono, monospace"
             >
-              INDUS BASIN TELEMETRY · 5 NODES ACTIVE
+              INDUS BASIN TELEMETRY · {cities.length} NODES ACTIVE
             </text>
           </svg>
         </div>
@@ -313,7 +335,7 @@ export default function PakistanRiskMap({
 
           {/* Quick Hub Selector Pills */}
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-2">
-            {PAKISTAN_CITIES.map((city) => {
+            {cities.map((city) => {
               const selected = city.name === selectedCity;
               return (
                 <button
@@ -322,10 +344,13 @@ export default function PakistanRiskMap({
                   onClick={() => onSelectCity(city.name)}
                   className={`cursor-pointer truncate rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition ${
                     selected
-                      ? "border-[#E84142] bg-[#E84142]/20 text-white"
+                      ? city.isUserLocation
+                        ? "border-sky-400 bg-sky-500/20 text-white"
+                        : "border-[#E84142] bg-[#E84142]/20 text-white"
                       : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25 hover:text-white"
                   }`}
                 >
+                  {city.isUserLocation ? "📍 " : ""}
                   {city.name}
                 </button>
               );

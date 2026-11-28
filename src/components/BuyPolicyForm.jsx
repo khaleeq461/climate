@@ -7,6 +7,7 @@ import {
   Sparkles,
   Zap,
   AlertTriangle,
+  LocateFixed,
 } from "lucide-react";
 import {
   PAKISTAN_CITIES,
@@ -17,6 +18,7 @@ import {
 const PREMIUM_PRESETS = ["0.02", "0.05", "0.10"];
 
 export default function BuyPolicyForm({
+  cities = PAKISTAN_CITIES,
   selectedCity,
   onSelectCity,
   selectedHazard,
@@ -28,13 +30,14 @@ export default function BuyPolicyForm({
   poolBalance,
   weatherByCity,
   weatherLoading,
+  isLocating,
   isBuying,
   sandboxMode,
+  onDetectLocation,
   onApplyPreset,
   onPurchasePolicy,
 }) {
-  const cityObj =
-    PAKISTAN_CITIES.find((c) => c.name === selectedCity) || PAKISTAN_CITIES[0];
+  const cityObj = cities.find((c) => c.name === selectedCity) || cities[0];
   const hazardObj =
     HAZARD_TYPES.find((h) => h.label === selectedHazard) || HAZARD_TYPES[0];
   const cityWeather = weatherByCity[selectedCity];
@@ -81,28 +84,49 @@ export default function BuyPolicyForm({
       </div>
 
       <form onSubmit={onPurchasePolicy} className="mt-5 space-y-5">
-        {/* City Dropdown */}
+        {/* City Dropdown + Live Location Detect */}
         <div>
-          <label
-            htmlFor="city-select"
-            className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-300"
-          >
-            <span className="flex items-center gap-1.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="city-select"
+              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300"
+            >
               <MapPin className="h-3.5 w-3.5 text-[#E84142]" />
-              Target City (Pakistan)
-            </span>
-            <span className="font-mono text-[11px] font-normal text-slate-400">
-              {cityObj.lat.toFixed(2)}°N, {cityObj.lon.toFixed(2)}°E
-            </span>
-          </label>
+              <span>Target Location</span>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] text-slate-400">
+                {cityObj.lat.toFixed(2)}°N, {cityObj.lon.toFixed(2)}°E
+              </span>
+              {onDetectLocation && (
+                <button
+                  type="button"
+                  onClick={onDetectLocation}
+                  disabled={isLocating}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-60"
+                >
+                  {isLocating ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <LocateFixed className="h-3 w-3" />
+                  )}
+                  <span>
+                    {isLocating ? "Locating..." : "Use My Live Location"}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
           <select
             id="city-select"
             value={selectedCity}
             onChange={(e) => onSelectCity(e.target.value)}
             className="w-full rounded-xl border border-white/10 bg-slate-900/90 px-3.5 py-2.5 text-sm text-white outline-none transition focus:border-[#E84142] focus:ring-2 focus:ring-[#E84142]/20"
           >
-            {PAKISTAN_CITIES.map((city) => (
+            {cities.map((city) => (
               <option key={city.name} value={city.name}>
+                {city.isUserLocation ? "📍 " : ""}
                 {city.name} ({city.lat}, {city.lon}) — {city.region}
               </option>
             ))}

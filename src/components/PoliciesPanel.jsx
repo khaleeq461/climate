@@ -8,6 +8,7 @@ import {
   ExternalLink,
   History,
   Loader2,
+  LocateFixed,
   RefreshCw,
   ShieldAlert,
   ThermometerSun,
@@ -25,6 +26,7 @@ function formatForecastDay(dateStr) {
 }
 
 export default function PoliciesPanel({
+  cities = PAKISTAN_CITIES,
   account,
   sandboxMode,
   selectedCity,
@@ -35,8 +37,10 @@ export default function PoliciesPanel({
   weatherLoading,
   weatherError,
   lastWeatherSync,
+  isLocating,
   triggeringPolicyId,
   activityLog,
+  onDetectLocation,
   onRefreshWeather,
   onTriggerPayout,
 }) {
@@ -44,7 +48,7 @@ export default function PoliciesPanel({
     hazardType?.toLowerCase().includes("rain") ? "mm" : "°C";
 
   const activeCity =
-    PAKISTAN_CITIES.find((c) => c.name === selectedCity) || PAKISTAN_CITIES[0];
+    cities.find((c) => c.name === selectedCity) || cities[0];
   const selectedWeather = weatherByCity[activeCity.name];
   const analysis = analyzeCityWeather(activeCity, selectedWeather);
   const dailyForecast = Array.isArray(selectedWeather?.daily)
@@ -77,19 +81,37 @@ export default function PoliciesPanel({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onRefreshWeather}
-            disabled={weatherLoading}
-            className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-white/25 hover:bg-slate-800 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 text-[#10B981] ${
-                weatherLoading ? "animate-spin" : ""
-              }`}
-            />
-            <span>Refresh Feed</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onDetectLocation && (
+              <button
+                type="button"
+                onClick={onDetectLocation}
+                disabled={isLocating}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                {isLocating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <LocateFixed className="h-3.5 w-3.5" />
+                )}
+                <span>{isLocating ? "Locating..." : "My Live Location"}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onRefreshWeather}
+              disabled={weatherLoading}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-white/25 hover:bg-slate-800 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-[#10B981] ${
+                  weatherLoading ? "animate-spin" : ""
+                }`}
+              />
+              <span>Refresh Feed</span>
+            </button>
+          </div>
         </div>
 
         {weatherError && (
@@ -101,6 +123,7 @@ export default function PoliciesPanel({
 
         <div className="mt-4">
           <PakistanRiskMap
+            cities={cities}
             selectedCity={selectedCity}
             onSelectCity={onSelectCity}
             weatherByCity={weatherByCity}
@@ -221,9 +244,9 @@ export default function PoliciesPanel({
           )}
         </div>
 
-        {/* All 5 Monitored Hubs */}
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-          {PAKISTAN_CITIES.map((city) => {
+        {/* All Monitored Hubs */}
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+          {cities.map((city) => {
             const w = weatherByCity[city.name];
             const isSelected = city.name === selectedCity;
             return (
@@ -233,11 +256,14 @@ export default function PoliciesPanel({
                 onClick={() => onSelectCity(city.name)}
                 className={`glass-card-subtle cursor-pointer rounded-xl p-3 text-left transition ${
                   isSelected
-                    ? "border-[#E84142]/60 bg-[#E84142]/10"
+                    ? city.isUserLocation
+                      ? "border-sky-400/60 bg-sky-500/10"
+                      : "border-[#E84142]/60 bg-[#E84142]/10"
                     : "hover:border-white/20"
                 }`}
               >
                 <div className="truncate text-xs font-semibold text-white">
+                  {city.isUserLocation ? "📍 " : ""}
                   {city.name}
                 </div>
                 <div className="mt-1.5 flex items-center gap-1 font-mono text-xs text-amber-300">

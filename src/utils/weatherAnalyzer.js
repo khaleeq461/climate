@@ -1,3 +1,99 @@
+export async function fetchCityForecast(city) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,precipitation_sum&forecast_days=5&timezone=auto`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const current = data?.current;
+    const dailyRaw = data?.daily;
+    const dailyTimes = Array.isArray(dailyRaw?.time) ? dailyRaw.time : [];
+    const dailyTemps = Array.isArray(dailyRaw?.temperature_2m_max)
+      ? dailyRaw.temperature_2m_max
+      : [];
+    const dailyRains = Array.isArray(dailyRaw?.precipitation_sum)
+      ? dailyRaw.precipitation_sum
+      : [];
+
+    const daily = dailyTimes.map((dateStr, idx) => ({
+      date: dateStr,
+      maxTemp: typeof dailyTemps[idx] === "number" ? dailyTemps[idx] : null,
+      rainSum: typeof dailyRains[idx] === "number" ? dailyRains[idx] : null,
+    }));
+
+    return {
+      name: city.name,
+      temperature:
+        typeof current?.temperature_2m === "number"
+          ? current.temperature_2m
+          : null,
+      humidity:
+        typeof current?.relative_humidity_2m === "number"
+          ? current.relative_humidity_2m
+          : null,
+      precipitation:
+        typeof current?.precipitation === "number"
+          ? current.precipitation
+          : null,
+      windSpeed:
+        typeof current?.wind_speed_10m === "number"
+          ? current.wind_speed_10m
+          : null,
+      daily,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function resolveUserLocationDetails(lat, lon) {
+  const roundedLat = Number(lat.toFixed(2));
+  const roundedLon = Number(lon.toFixed(2));
+  const fallbackName = `My Location (${roundedLat}, ${roundedLon})`;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    const baseCity =
+      data?.city ||
+      data?.locality ||
+      data?.principalSubdivision ||
+      fallbackName;
+    const name = baseCity.includes("GPS") ? baseCity : `${baseCity} (GPS)`;
+    const regionParts = [data?.principalSubdivision, data?.countryName].filter(
+      Boolean
+    );
+
+    return {
+      name,
+      lat: roundedLat,
+      lon: roundedLon,
+      region: regionParts.join(", ") || "Live GPS Coordinates",
+      riskTag: "Live Detected Location",
+      elevation: "GPS",
+      isUserLocation: true,
+    };
+  } catch {
+    return {
+      name: fallbackName,
+      lat: roundedLat,
+      lon: roundedLon,
+      region: "Live GPS Coordinates",
+      riskTag: "Live Detected Location",
+      elevation: "GPS",
+      isUserLocation: true,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export function analyzeCityWeather(city, weather) {
   if (!weather) {
     return {
@@ -31,10 +127,16 @@ export function analyzeCityWeather(city, weather) {
     .filter((v) => typeof v === "number");
 
   const peakTemp5d = Number(
-    Math.max(currentTemp, ...(dailyMaxTemps.length ? dailyMaxTemps : [currentTemp])).toFixed(1)
+    Math.max(
+      currentTemp,
+      ...(dailyMaxTemps.length ? dailyMaxTemps : [currentTemp])
+    ).toFixed(1)
   );
   const peakRain5d = Number(
-    Math.max(currentRain, ...(dailyRainSums.length ? dailyRainSums : [currentRain])).toFixed(1)
+    Math.max(
+      currentRain,
+      ...(dailyRainSums.length ? dailyRainSums : [currentRain])
+    ).toFixed(1)
   );
   const totalRain5d = Number(
     dailyRainSums.reduce((acc, v) => acc + v, 0).toFixed(1)
