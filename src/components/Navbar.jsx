@@ -7,7 +7,15 @@ import {
   RefreshCw,
 } from "lucide-react";
 
+const NAV_TABS = [
+  { id: "home", label: "Overview" },
+  { id: "app", label: "Live App" },
+  { id: "architecture", label: "Architecture" },
+];
+
 export default function Navbar({
+  activeTab,
+  onSelectTab,
   account,
   walletBalance,
   walletLabel,
@@ -29,24 +37,53 @@ export default function Navbar({
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0F19]/85 backdrop-blur-xl">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
-        {/* Brand Logo */}
-        <div className="flex items-center gap-3">
-          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#E84142] to-[#991b1b] shadow-lg shadow-[#E84142]/30 ring-1 ring-white/20">
-            <Shield className="h-5 w-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-extrabold tracking-tight text-white">
-                AvaShield
-              </span>
-              <span className="rounded-full border border-[#E84142]/35 bg-[#E84142]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#ff7677]">
-                Pakistan
-              </span>
+        {/* Brand Logo + Navigation Tabs */}
+        <div className="flex flex-wrap items-center gap-5">
+          <button
+            type="button"
+            onClick={() => onSelectTab("home")}
+            className="flex cursor-pointer items-center gap-3 text-left"
+          >
+            <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#E84142] to-[#991b1b] shadow-lg shadow-[#E84142]/30 ring-1 ring-white/20">
+              <Shield className="h-5 w-5 text-white" />
             </div>
-            <p className="text-xs text-slate-400">
-              Parametric Climate Micro-Insurance
-            </p>
-          </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-extrabold tracking-tight text-white">
+                  AvaShield
+                </span>
+                <span className="rounded-full border border-[#E84142]/35 bg-[#E84142]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#ff7677]">
+                  Pakistan
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Parametric Climate Micro-Insurance
+              </p>
+            </div>
+          </button>
+
+          <nav
+            aria-label="Primary navigation"
+            className="flex items-center gap-1 rounded-xl border border-white/10 bg-slate-900/75 p-1"
+          >
+            {NAV_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onSelectTab(tab.id)}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? "bg-[#E84142] text-white shadow-sm shadow-[#E84142]/30"
+                      : "text-slate-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
         {/* Right Controls */}
@@ -71,7 +108,7 @@ export default function Navbar({
           </button>
 
           {/* Live Risk Pool Pill */}
-          <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-slate-900/75 px-3.5 py-2 sm:flex">
+          <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-slate-900/75 px-3.5 py-2 xl:flex">
             <span className="h-2 w-2 rounded-full bg-[#10B981] shadow-[0_0_8px_#10B981]" />
             <span className="text-xs text-slate-400">Risk Pool:</span>
             <span className="font-mono text-xs font-semibold text-white">
@@ -88,7 +125,7 @@ export default function Navbar({
                 ? "Click to switch wallet to Avalanche Fuji"
                 : "Avalanche Fuji Testnet (43113)"
             }
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+            className={`hidden items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition sm:flex ${
               !account || isFuji
                 ? "border-white/10 bg-slate-900/75 text-slate-200"
                 : "cursor-pointer border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"

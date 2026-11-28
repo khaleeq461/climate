@@ -13,6 +13,9 @@ import {
   resolveUserLocationDetails,
 } from "./utils/weatherAnalyzer";
 import Navbar from "./components/Navbar";
+import LandingHome from "./components/LandingHome";
+import StepGuideBar from "./components/StepGuideBar";
+import ArchitectureView from "./components/ArchitectureView";
 import HeroStats from "./components/HeroStats";
 import BuyPolicyForm from "./components/BuyPolicyForm";
 import PoliciesPanel from "./components/PoliciesPanel";
@@ -130,6 +133,9 @@ export default function App() {
   const isContractConfigured =
     Boolean(CONTRACT_ADDRESS) &&
     CONTRACT_ADDRESS.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
+
+  // Startup page navigation ("home" | "app" | "architecture")
+  const [activeTab, setActiveTab] = useState("home");
 
   const [account, setAccount] = useState("");
   const [walletBalance, setWalletBalance] = useState("0");
@@ -929,6 +935,11 @@ export default function App() {
     }
   };
 
+  const handleSelectTab = useCallback((tabId) => {
+    setActiveTab(tabId);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
   const effectivePoolBalance = sandboxMode
     ? String(sandboxPoolBalance)
     : poolBalance;
@@ -947,6 +958,8 @@ export default function App() {
 
       <div className="relative z-10 flex min-h-screen flex-col">
         <Navbar
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
           account={account}
           walletBalance={walletBalance}
           walletLabel={walletLabel}
@@ -986,29 +999,6 @@ export default function App() {
               </button>
             </div>
           )}
-          {!isContractConfigured && !sandboxMode && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              <div className="flex items-start gap-2.5">
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <div>
-                  <span className="font-semibold">Awaiting Fuji Deployment:</span>{" "}
-                  Fund deployer wallet and run{" "}
-                  <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">
-                    node scripts/deploy.mjs
-                  </code>{" "}
-                  for live transactions—or try the full UX right now in Demo Sandbox.
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleToggleSandbox}
-                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 font-semibold text-violet-100 transition hover:bg-violet-500/30"
-              >
-                <FlaskConical className="h-3.5 w-3.5" />
-                <span>Launch Judge Demo Sandbox</span>
-              </button>
-            </div>
-          )}
 
           {sandboxMode && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-400/35 bg-violet-500/10 px-4 py-3 text-xs text-violet-200">
@@ -1030,63 +1020,125 @@ export default function App() {
             </div>
           )}
 
-          <HeroStats
-            poolBalance={effectivePoolBalance}
-            activePoliciesCount={effectiveActiveCount}
-            isFunding={isFunding}
-            onFundPool={handleFundPool}
-          />
+          {activeTab === "home" && (
+            <LandingHome
+              cities={monitoredCities}
+              weatherByCity={weatherByCity}
+              poolBalance={effectivePoolBalance}
+              activePoliciesCount={effectiveActiveCount}
+              onLaunchApp={() => handleSelectTab("app")}
+              onLaunchSandbox={() => {
+                if (!sandboxMode) handleToggleSandbox();
+                handleSelectTab("app");
+              }}
+              onViewArchitecture={() => handleSelectTab("architecture")}
+              onSelectCityAndOpenApp={(cityName) => {
+                setSelectedCity(cityName);
+                handleSelectTab("app");
+              }}
+            />
+          )}
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <BuyPolicyForm
-                cities={monitoredCities}
-                selectedCity={selectedCity}
-                onSelectCity={setSelectedCity}
-                selectedHazard={selectedHazard}
-                onSelectHazard={handleSelectHazard}
-                threshold={threshold}
-                onChangeThreshold={setThreshold}
-                premium={premium}
-                onChangePremium={setPremium}
+          {activeTab === "architecture" && (
+            <ArchitectureView
+              poolBalance={effectivePoolBalance}
+              onLaunchApp={() => handleSelectTab("app")}
+            />
+          )}
+
+          {activeTab === "app" && (
+            <>
+              {!isContractConfigured && !sandboxMode && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                  <div className="flex items-start gap-2.5">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <div>
+                      <span className="font-semibold">Awaiting Fuji Deployment:</span>{" "}
+                      Fund deployer wallet and run{" "}
+                      <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">
+                        node scripts/deploy.mjs
+                      </code>{" "}
+                      for live transactions—or try the full UX right now in Demo Sandbox.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleSandbox}
+                    className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 font-semibold text-violet-100 transition hover:bg-violet-500/30"
+                  >
+                    <FlaskConical className="h-3.5 w-3.5" />
+                    <span>Launch Judge Demo Sandbox</span>
+                  </button>
+                </div>
+              )}
+
+              <StepGuideBar
+                hasWallet={Boolean(account)}
+                hasLocationOrWeather={Object.keys(weatherByCity).length > 0}
+                hasPolicy={effectivePolicies.length > 0}
+                hasSettledPolicy={effectivePolicies.some((p) => p.claimed)}
+                sandboxMode={sandboxMode}
+              />
+
+              <HeroStats
                 poolBalance={effectivePoolBalance}
-                weatherByCity={weatherByCity}
-                weatherLoading={weatherLoading}
-                isLocating={isLocating}
-                isBuying={isBuying}
-                sandboxMode={sandboxMode}
-                onDetectLocation={handleDetectLocation}
-                onApplyPreset={handleApplyPreset}
-                onPurchasePolicy={handlePurchasePolicy}
+                activePoliciesCount={effectiveActiveCount}
+                isFunding={isFunding}
+                onFundPool={handleFundPool}
               />
-            </div>
 
-            <div className="lg:col-span-7">
-              <PoliciesPanel
-                cities={monitoredCities}
-                account={account}
-                sandboxMode={sandboxMode}
-                selectedCity={selectedCity}
-                onSelectCity={setSelectedCity}
-                onApplyRecommendation={(cityName, hazardLabel, recThreshold) => {
-                  setSelectedCity(cityName);
-                  setSelectedHazard(hazardLabel);
-                  setThreshold(String(recThreshold));
-                }}
-                policies={effectivePolicies}
-                weatherByCity={weatherByCity}
-                weatherLoading={weatherLoading}
-                weatherError={weatherError}
-                lastWeatherSync={lastWeatherSync}
-                isLocating={isLocating}
-                triggeringPolicyId={triggeringPolicyId}
-                activityLog={activityLog}
-                onDetectLocation={handleDetectLocation}
-                onRefreshWeather={fetchAllWeather}
-                onTriggerPayout={handleTriggerPayout}
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div className="lg:col-span-5">
+                  <BuyPolicyForm
+                    cities={monitoredCities}
+                    selectedCity={selectedCity}
+                    onSelectCity={setSelectedCity}
+                    selectedHazard={selectedHazard}
+                    onSelectHazard={handleSelectHazard}
+                    threshold={threshold}
+                    onChangeThreshold={setThreshold}
+                    premium={premium}
+                    onChangePremium={setPremium}
+                    poolBalance={effectivePoolBalance}
+                    weatherByCity={weatherByCity}
+                    weatherLoading={weatherLoading}
+                    isLocating={isLocating}
+                    isBuying={isBuying}
+                    sandboxMode={sandboxMode}
+                    onDetectLocation={handleDetectLocation}
+                    onApplyPreset={handleApplyPreset}
+                    onPurchasePolicy={handlePurchasePolicy}
+                  />
+                </div>
+
+                <div className="lg:col-span-7">
+                  <PoliciesPanel
+                    cities={monitoredCities}
+                    account={account}
+                    sandboxMode={sandboxMode}
+                    selectedCity={selectedCity}
+                    onSelectCity={setSelectedCity}
+                    onApplyRecommendation={(cityName, hazardLabel, recThreshold) => {
+                      setSelectedCity(cityName);
+                      setSelectedHazard(hazardLabel);
+                      setThreshold(String(recThreshold));
+                    }}
+                    policies={effectivePolicies}
+                    weatherByCity={weatherByCity}
+                    weatherLoading={weatherLoading}
+                    weatherError={weatherError}
+                    lastWeatherSync={lastWeatherSync}
+                    isLocating={isLocating}
+                    triggeringPolicyId={triggeringPolicyId}
+                    activityLog={activityLog}
+                    onDetectLocation={handleDetectLocation}
+                    onRefreshWeather={fetchAllWeather}
+                    onTriggerPayout={handleTriggerPayout}
+                  />
+                </div>
+              </div>
+            </>
+          )}
         </main>
 
         <Footer />
