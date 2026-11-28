@@ -23,8 +23,9 @@ const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const FUJI_CHAIN_ID_NUM = 43113;
 const FUJI_NETWORK_CONFIG = ethers.Network.from(FUJI_CHAIN_ID_NUM);
 const FUJI_READ_RPCS = [
-  ...FUJI_NETWORK.rpcUrls,
   "https://avalanche-fuji-c-chain-rpc.publicnode.com",
+  ...FUJI_NETWORK.rpcUrls,
+  "https://avalanche-fuji.drpc.org",
 ];
 
 function createReadProvider(rpcUrl) {
@@ -70,13 +71,30 @@ function parseEthersError(err) {
   if (isUserRejection(err)) {
     return "Request rejected in MetaMask.";
   }
-  return (
-    err.reason ||
-    err.shortMessage ||
+
+  const nestedMessage =
+    err?.reason ||
+    err?.data?.message ||
+    err?.error?.data?.message ||
+    err?.error?.message ||
+    err?.info?.error?.data?.message ||
     err?.info?.error?.message ||
-    err.message ||
-    "Transaction failed."
-  );
+    err?.shortMessage ||
+    err?.message ||
+    "";
+
+  const lower = String(nestedMessage).toLowerCase();
+  if (
+    lower.includes("could not coalesce error") ||
+    err?.code === -32603 ||
+    err?.error?.code === -32603 ||
+    lower.includes("429") ||
+    lower.includes("1015")
+  ) {
+    return "MetaMask's Avalanche Fuji RPC (api.avax-test.network) is rate-limited (-32603). In MetaMask → Networks → Avalanche Fuji, switch the RPC URL to https://avalanche-fuji-c-chain-rpc.publicnode.com and retry.";
+  }
+
+  return nestedMessage || "Transaction failed.";
 }
 
 const LIVE_LOCATION_STORAGE_KEY = "avashield_live_location";
@@ -505,7 +523,7 @@ export default function App() {
     };
   }, [refreshContractData]);
 
-  const getWriteContract = async () => {
+  const sendContractTx = async (methodName, args, valueWei = 0n) => {
     if (!isContractConfigured) {
       throw new Error(
         "CONTRACT_ADDRESS is still the placeholder. Deploy contracts/AvaShield.sol to Avalanche Fuji or toggle Demo Sandbox to preview."
@@ -514,6 +532,7 @@ export default function App() {
     if (!window.ethereum) {
       throw new Error("Core Wallet / MetaMask is not installed.");
     }
+
     let activeAccount = account;
     if (!activeAccount) {
       const accounts = await window.ethereum.request({
@@ -525,10 +544,54 @@ export default function App() {
       }
       setAccount(activeAccount);
     }
+
     await switchToFuji();
     const provider = new ethers.BrowserProvider(window.ethereum);
     const signer = await provider.getSigner();
-    return new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+    const signerAddress = await signer.getAddress();
+
+    // Estimate gas & catch contract reverts via reliable Fuji RPC before opening MetaMask
+    const contractInterface = new ethers.Interface(CONTRACT_ABI);
+    const data = contractInterface.encodeFunctionData(methodName, args);
+
+    const { gasLimit } = await queryFujiWithFallback(async (readProvider) => {
+      const readContract = new ethers.Contract(
+        CONTRACT_ADDRESS,
+        CONTRACT_ABI,
+        readProvider
+      );
+      const estimated = await readContract[methodName].estimateGas(...args, {
+        from: signerAddress,
+        value: valueWei,
+      });
+      return {
+        gasLimit: (estimated * 125n) / 100n,
+      };
+    });
+
+    const txParams = {
+      from: signerAddress,
+      to: CONTRACT_ADDRESS,
+      data,
+      gas: ethers.toBeHex(gasLimit),
+    };
+    if (valueWei > 0n) {
+      txParams.value = ethers.toBeHex(valueWei);
+    }
+
+    const txHash = await window.ethereum.request({
+      method: "eth_sendTransaction",
+      params: [txParams],
+    });
+
+    const receipt = await queryFujiWithFallback((readProvider) =>
+      readProvider.waitForTransaction(txHash, 1, 60000)
+    );
+    if (receipt && receipt.status === 0) {
+      throw new Error("Transaction reverted on Avalanche Fuji.");
+    }
+
+    return { hash: txHash };
   };
 
   const handleToggleSandbox = () => {
@@ -567,11 +630,11 @@ export default function App() {
         return;
       }
 
-      const contract = await getWriteContract();
-      const tx = await contract.fundPool({
-        value: ethers.parseEther("0.2"),
-      });
-      await tx.wait();
+      const tx = await sendContractTx(
+        "fundPool",
+        [],
+        ethers.parseEther("0.2")
+      );
       await refreshContractData();
       appendActivity({
         type: "PoolFunded",
@@ -678,14 +741,11 @@ export default function App() {
         return;
       }
 
-      const contract = await getWriteContract();
-      const tx = await contract.buyPolicy(
-        selectedCity,
-        selectedHazard,
-        BigInt(thresholdNum),
-        { value: premiumWei }
+      const tx = await sendContractTx(
+        "buyPolicy",
+        [selectedCity, selectedHazard, BigInt(thresholdNum)],
+        premiumWei
       );
-      await tx.wait();
       await refreshContractData();
       appendActivity({
         type: "PolicyCreated",
@@ -744,12 +804,10 @@ export default function App() {
         return;
       }
 
-      const contract = await getWriteContract();
-      const tx = await contract.triggerPayout(
+      const tx = await sendContractTx("triggerPayout", [
         BigInt(policy.id),
-        BigInt(observedValue)
-      );
-      await tx.wait();
+        BigInt(observedValue),
+      ]);
       await refreshContractData();
       appendActivity({
         type: "PayoutExecuted",
