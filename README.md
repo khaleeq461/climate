@@ -64,8 +64,8 @@ npm install
 <!-- DEPLOYED_CONTRACT_START -->
 ## Deployed Contract (Avalanche Fuji Testnet)
 
-- **Contract Address:** `Pending deployment`
-- **Snowtrace Explorer:** Pending deployment
+- **Contract Address:** `0x5626838154fC39F182FE8B5C4346944F7312d41D`
+- **Snowtrace Explorer:** [https://testnet.snowtrace.io/address/0x5626838154fC39F182FE8B5C4346944F7312d41D](https://testnet.snowtrace.io/address/0x5626838154fC39F182FE8B5C4346944F7312d41D)
 <!-- DEPLOYED_CONTRACT_END -->
 
 ### 3. Run the Frontend Locally

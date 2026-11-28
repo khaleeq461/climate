@@ -3,7 +3,7 @@ import { CONTRACT_ADDRESS } from "../contractConfig";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const SNOWTRACE_ADDRESS_URL =
-  "https://testnet.snowtrace.io/address/0x0000000000000000000000000000000000000000";
+  "https://testnet.snowtrace.io/address/0x5626838154fC39F182FE8B5C4346944F7312d41D";
 
 export default function Footer() {
   const isDeployed =
