@@ -158,8 +158,15 @@ export default function BuyPolicyForm({
             ))}
           </select>
 
-          <div className="mt-2.5 flex items-center justify-between rounded-xl border border-white/5 bg-slate-900/50 px-3 py-2 text-xs text-slate-300">
-            <span className="text-slate-400">Live Observed Reading:</span>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-slate-900/50 px-3 py-2 text-xs text-slate-300">
+            <div>
+              <span className="text-slate-400">Live Observed Reading:</span>
+              {cityWeather?.observedAtIso && (
+                <div className="font-mono text-[10px] text-slate-500">
+                  {cityWeather.observedAtIso} · Open-Meteo UTC
+                </div>
+              )}
+            </div>
             {cityWeather &&
             (cityWeather.temperature !== null ||
               cityWeather.precipitation !== null) ? (

@@ -2,7 +2,10 @@ import dotenv from "dotenv";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { generateOracleAttestationPayload } from "./lib/oracleService.mjs";
+import {
+  generateOracleAttestationPayload,
+  getOracleHealthStatus,
+} from "./lib/oracleService.mjs";
 import pinMetadataHandler from "./api/pin-metadata.js";
 
 dotenv.config();
@@ -44,8 +47,19 @@ function avaShieldDevApiPlugin() {
           };
 
           if (req.url.startsWith("/api/oracle-attest")) {
+            if (req.method === "GET") {
+              try {
+                const status = await getOracleHealthStatus();
+                sendJson(200, status);
+              } catch (err) {
+                sendJson(500, {
+                  error: err?.message || "Oracle health check failed.",
+                });
+              }
+              return;
+            }
             if (req.method !== "POST") {
-              sendJson(405, { error: "Method not allowed. Use POST." });
+              sendJson(405, { error: "Method not allowed. Use GET or POST." });
               return;
             }
             try {

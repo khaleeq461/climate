@@ -228,6 +228,7 @@ export default function App() {
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState("");
   const [lastWeatherSync, setLastWeatherSync] = useState("");
+  const [oracleStatus, setOracleStatus] = useState(null);
 
   // Transaction & UI loading state
   const [isConnecting, setIsConnecting] = useState(false);
@@ -259,6 +260,43 @@ export default function App() {
     ]);
   }, []);
 
+  const formatWeatherEntry = useCallback(
+    (w) => ({
+      lat: w.lat,
+      lon: w.lon,
+      elevation: w.elevation,
+      temperature: w.temperature,
+      apparentTemperature: w.apparentTemperature,
+      humidity: w.humidity,
+      precipitation: w.precipitation,
+      rain: w.rain,
+      windSpeed: w.windSpeed,
+      pressure: w.pressure,
+      observedAtIso: w.observedAtIso,
+      observedAtUnix: w.observedAtUnix,
+      timezone: w.timezone,
+      sourceAttribution: w.sourceAttribution,
+      historical: w.historical,
+      historicalHourly: w.historicalHourly,
+      daily: w.daily,
+      dataBoundary: w.dataBoundary,
+    }),
+    []
+  );
+
+  const fetchOracleHealth = useCallback(async () => {
+    try {
+      const res = await fetch("/api/oracle-attest");
+      const ct = res.headers.get("content-type") || "";
+      if (res.ok && ct.includes("application/json")) {
+        const data = await res.json();
+        setOracleStatus(data);
+      }
+    } catch {
+      // Optional serverless status in pure static builds
+    }
+  }, []);
+
   const fetchAllWeather = useCallback(async () => {
     setWeatherLoading(true);
     setWeatherError("");
@@ -275,17 +313,7 @@ export default function App() {
       for (const item of results) {
         if (item.status === "fulfilled") {
           successCount += 1;
-          nextWeather[item.value.name] = {
-            temperature: item.value.temperature,
-            humidity: item.value.humidity,
-            precipitation: item.value.precipitation,
-            windSpeed: item.value.windSpeed,
-            observedAtIso: item.value.observedAtIso,
-            timezone: item.value.timezone,
-            sourceAttribution: item.value.sourceAttribution,
-            historical: item.value.historical,
-            daily: item.value.daily,
-          };
+          nextWeather[item.value.name] = formatWeatherEntry(item.value);
         }
       }
 
@@ -310,7 +338,7 @@ export default function App() {
     } finally {
       setWeatherLoading(false);
     }
-  }, [detectedCity]);
+  }, [detectedCity, formatWeatherEntry]);
 
   const handleDetectLocation = useCallback(() => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
@@ -329,17 +357,7 @@ export default function App() {
           const { latitude, longitude } = position.coords;
           const cityObj = await resolveUserLocationDetails(latitude, longitude);
           const weatherData = await fetchCityForecast(cityObj);
-          const weatherEntry = {
-            temperature: weatherData.temperature,
-            humidity: weatherData.humidity,
-            precipitation: weatherData.precipitation,
-            windSpeed: weatherData.windSpeed,
-            observedAtIso: weatherData.observedAtIso,
-            timezone: weatherData.timezone,
-            sourceAttribution: weatherData.sourceAttribution,
-            historical: weatherData.historical,
-            daily: weatherData.daily,
-          };
+          const weatherEntry = formatWeatherEntry(weatherData);
           const analysis = analyzeCityWeather(cityObj, weatherEntry);
 
           try {
@@ -392,7 +410,7 @@ export default function App() {
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
-  }, [showToast]);
+  }, [formatWeatherEntry, showToast]);
 
   const resolveInjectedProvider = useCallback(() => {
     if (metamaskProviderRef.current) {
@@ -720,13 +738,17 @@ export default function App() {
     [refreshContractData, resolveInjectedProvider, showToast, switchToFuji]
   );
 
-  // Initial weather + contract load + 60s live weather auto-sync
+  // Initial weather + contract + oracle health load + 60s live weather auto-sync
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
       await Promise.resolve();
       if (!active) return;
-      await Promise.all([fetchAllWeather(), refreshContractData()]);
+      await Promise.all([
+        fetchAllWeather(),
+        refreshContractData(),
+        fetchOracleHealth(),
+      ]);
     };
     bootstrap();
 
@@ -740,7 +762,7 @@ export default function App() {
       active = false;
       clearInterval(intervalId);
     };
-  }, [fetchAllWeather, refreshContractData]);
+  }, [fetchAllWeather, fetchOracleHealth, refreshContractData]);
 
   // EIP-6963 discovery + wallet event listeners
   useEffect(() => {
@@ -1163,7 +1185,7 @@ export default function App() {
         });
         showToast({
           type: "success",
-          title: `Sandbox Payout Executed (#${policy.id})`,
+          title: `Sandbox ${mode === "simulate" ? "TEST SIMULATION " : ""}Payout Executed (#${policy.id})`,
           message: `${payoutNum.toFixed(3)} AVAX + Claim Receipt NFT #${receiptId}.`,
           isSandbox: true,
         });
@@ -1208,8 +1230,10 @@ export default function App() {
       await refreshContractData();
       showToast({
         type: "success",
-        title: `Payout & Claim NFT Minted (Policy #${policy.id})`,
-        message: `${Number(policy.payoutAmount).toFixed(3)} AVAX sent via ${attestation.isSimulated ? "Controlled Test Simulation" : "Open-Meteo Oracle"}.`,
+        title: `${attestation.isSimulated ? "TEST SIMULATION · " : ""}Payout & Claim NFT Minted (Policy #${policy.id})`,
+        message: attestation.isSimulated
+          ? `TEST SIMULATION (${Number(policy.payoutAmount).toFixed(3)} AVAX) settled on Fuji — NOT a genuine weather event.`
+          : `${Number(policy.payoutAmount).toFixed(3)} AVAX settled via Verified Open-Meteo Oracle.`,
         txHash: tx.hash,
       });
     } catch (err) {
@@ -1461,6 +1485,7 @@ export default function App() {
               lastWeatherSync={lastWeatherSync}
               isLocating={isLocating}
               poolStats={effectivePoolStats}
+              oracleStatus={oracleStatus}
               isFunding={isFunding}
               onDetectLocation={handleDetectLocation}
               onRefreshWeather={fetchAllWeather}

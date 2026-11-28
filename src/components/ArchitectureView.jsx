@@ -94,74 +94,89 @@ export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
         </div>
       </section>
 
-      {/* Oracle Trust Model & Limitations */}
+      {/* Oracle Trust Model, Limitations & Future Decentralization */}
       <section className="glass-card rounded-3xl p-6 sm:p-8">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-5 w-5 text-amber-400" />
           <h2 className="text-xl font-bold text-white">
-            Oracle Trust Model, Sustainability &amp; Limitations
+            Oracle Trust Model, Validation Pipeline &amp; Future Decentralization
           </h2>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
           <div className="glass-card-subtle rounded-2xl p-4 text-xs leading-relaxed text-slate-300">
             <h3 className="font-bold text-white">
-              Authorization &amp; Actuarial Sustainability Model
+              1. Backend Verification Pipeline
             </h3>
             <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
               <li>
-                Frontend weather readings are{" "}
-                <strong>never trusted for payouts</strong>. Only the policy
-                owner (<code className="font-mono">msg.sender == holder</code>)
-                can execute <code className="font-mono">claimWithAttestation</code>.
+                <strong>No Client Trigger Trust:</strong> Browser readings are
+                display-only; <code className="font-mono">/api/oracle-attest</code>{" "}
+                reads <code className="font-mono">AvaShieldV2</code> state directly
+                from Fuji RPC and queries Open-Meteo server-side over HTTPS.
               </li>
               <li>
-                <code className="font-mono text-sky-300">
-                  /api/oracle-attest
-                </code>{" "}
-                queries Open-Meteo server-side and signs an EIP-191 digest bound
-                to <code className="font-mono">chainId</code>,{" "}
-                <code className="font-mono">contractAddress</code>,{" "}
-                <code className="font-mono">policyId</code>,{" "}
-                <code className="font-mono">holder</code>,{" "}
-                <code className="font-mono">observedTimestamp</code>, and{" "}
-                <code className="font-mono">isSimulated</code>.
+                <strong>Coordinate &amp; Timestamp Validation:</strong> Resolves
+                site coordinates via canonical hub registry, embedded on-chain{" "}
+                <code className="font-mono">(lat, lon)</code>, or Open-Meteo
+                geocoding; enforces UTC timestamp freshness (&le; 1 hour), grid
+                distance (&le; 0.5°), and replay nonce uniqueness.
               </li>
               <li>
-                <strong>Why Flat 4x Was Upgraded:</strong> Flat 4.0x on low
-                triggers suffers adverse selection above 25% claim frequency.{" "}
-                <code className="font-mono">AvaShieldV2</code> restricts 4.0x
-                to tail events (≥ 40°C / ≥ 50mm), assigns 2.5x to moderate
-                events (35–39°C / 30–49mm), and caps single-policy (80%) and
-                pool utilization (90%) exposure.
+                <strong>Clear TEST SIMULATION Separation:</strong> Synthetic demo
+                events carry <code className="font-mono text-amber-300">TEST SIMULATION</code>{" "}
+                labels and set <code className="font-mono">isSimulated = true</code>{" "}
+                on-chain.
               </li>
             </ul>
           </div>
 
           <div className="glass-card-subtle rounded-2xl p-4 text-xs leading-relaxed text-slate-300">
             <h3 className="font-bold text-amber-200">
-              Current Testnet Limitations (Documented)
+              2. Honest Trust &amp; Risk Limitations
             </h3>
             <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
               <li>
-                <strong>Single Authorized Signer:</strong> Currently uses one{" "}
-                <code className="font-mono">ORACLE_ROLE</code> ECDSA signer (
+                <strong>Single Authorized Signer:</strong> Currently relies on one{" "}
+                <code className="font-mono">ORACLE_ROLE</code> ECDSA backend key (
                 <code className="font-mono text-[11px]">
                   {ORACLE_SIGNER_ADDRESS}
                 </code>
-                ), representing a single point of trust compared to Chainlink
-                DON quorum feeds.
+                ), strictly server-isolated via environment secrets.
               </li>
               <li>
-                <strong>Correlated Disaster Concentration:</strong> Pool solvency
-                can still be exhausted if many simultaneous extreme tail claims
-                occur faster than reinsurance capital replenishes free liquidity.
+                <strong>Single Weather Provider:</strong> Live observations come
+                from Open-Meteo without multi-vendor station medianization yet.
               </li>
               <li>
-                <strong>Volatility &amp; Metadata Pinning:</strong> Coverage is
-                denominated in AVAX (subject to token price swings vs. USDC),
-                while NFTs default to Base64 on-chain metadata unless{" "}
-                <code className="font-mono">PINATA_JWT</code> is configured.
+                <strong>Liquidity &amp; AVAX Volatility:</strong> Pool solvency uses
+                tiered <code className="font-mono">2.5x–4.0x</code> payouts plus
+                80%/90% exposure caps, though extreme regional correlations and
+                AVAX price swings remain unhedged until stablecoin pools launch.
+              </li>
+            </ul>
+          </div>
+
+          <div className="glass-card-subtle rounded-2xl p-4 text-xs leading-relaxed text-slate-300">
+            <h3 className="font-bold text-[#10B981]">
+              3. Future Decentralization Path
+            </h3>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
+              <li>
+                <strong>Chainlink Functions DON:</strong> Replace the single backend
+                signer with a decentralized oracle network running verifiable JS
+                adapters inside off-chain consensus.
+              </li>
+              <li>
+                <strong>Multi-Source Climate Quorum:</strong> Aggregate median
+                readings across Open-Meteo (ECMWF/GFS), NOAA/PMD ground stations,
+                and ERA5 reanalysis before threshold evaluation.
+              </li>
+              <li>
+                <strong>M-of-N Threshold Attestations:</strong> Extend{" "}
+                <code className="font-mono">ORACLE_ROLE</code> validation in{" "}
+                <code className="font-mono">AvaShieldV2</code> to require M-of-N
+                independent feeder signatures and USDC reserve vaults.
               </li>
             </ul>
           </div>

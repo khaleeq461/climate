@@ -3,8 +3,18 @@ import assert from "node:assert/strict";
 import ganache from "ganache";
 import { ethers } from "ethers";
 import { compileContracts } from "../scripts/compileAll.mjs";
-import { signOracleAttestation } from "../lib/oracleService.mjs";
-import { analyzeCityWeather } from "../src/utils/weatherAnalyzer.js";
+import {
+  signOracleAttestation,
+  verifyPolicyCoordinates,
+  generateOracleAttestationPayload,
+  getOracleHealthStatus,
+} from "../lib/oracleService.mjs";
+import {
+  analyzeCityWeather,
+  fetchCityForecast,
+  resolveUserLocationDetails,
+} from "../src/utils/weatherAnalyzer.js";
+import { PAKISTAN_CITIES } from "../src/constants/climateData.js";
 
 const ONE_DAY = 86400;
 
@@ -470,4 +480,254 @@ test("6. Weather risk analyzer classifies heat and flood regimes accurately", ()
   );
   assert.equal(floodCritical.riskLevel, "Critical");
   assert.equal(floodCritical.suggestedHazard, "Heavy Rainfall (mm)");
+  assert.equal(floodCritical.methodology.humidityBonus, 0);
+  assert.equal(floodCritical.methodology.rainWeightPct, 100);
+});
+
+test("7. UTC observed vs forecast boundary, methodology transparency, and anti-spoof coordinates", async () => {
+  const samplePayload = {
+    latitude: 30.16,
+    longitude: 71.52,
+    elevation: 122,
+    timezone_abbreviation: "GMT",
+    current: {
+      time: "2026-11-28T11:00",
+      temperature_2m: 34.5,
+      apparent_temperature: 38.2,
+      relative_humidity_2m: 72,
+      precipitation: 0.4,
+      rain: 0.4,
+      wind_speed_10m: 11.2,
+      surface_pressure: 1008.4,
+    },
+    hourly: {
+      time: ["2026-11-28T09:00", "2026-11-28T10:00", "2026-11-28T11:00", "2026-11-28T12:00"],
+      temperature_2m: [31.0, 33.2, 34.5, 36.1],
+      precipitation: [0, 0.2, 0.4, 2.0],
+    },
+    daily: {
+      time: ["2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"],
+      temperature_2m_max: [35.0, 36.0, 37.5, 41.0],
+      precipitation_sum: [0, 1.2, 0.4, 0],
+    },
+  };
+
+  const parsed = await fetchCityForecast(
+    { name: "Multan", lat: 30.16, lon: 71.52, elevation: "122m" },
+    async () => ({ ok: true, json: async () => samplePayload })
+  );
+
+  assert.equal(parsed.observedAtIso, "2026-11-28T11:00:00Z");
+  assert.equal(parsed.historical.length, 2); // strictly past completed dates
+  assert.equal(parsed.daily.length, 2); // today + future forecast only
+  assert.equal(parsed.historicalHourly.length, 3); // strictly <= 11:00Z, excludes 12:00Z forecast
+
+  const risk = analyzeCityWeather({ name: "Multan" }, parsed);
+  assert.equal(risk.observedTemp, 34.5);
+  assert.equal(risk.peakTemp5d, 41);
+  assert.equal(risk.methodology.humidityBonus, 8); // peak >= 32C & humidity >= 65%
+  assert.equal(risk.riskScore, 100);
+
+  // Embedded on-chain coordinate extraction + anti-spoofing check
+  const gpsCoords = await verifyPolicyCoordinates("Topi (34.07, 72.62)");
+  assert.equal(gpsCoords.lat, 34.07);
+  assert.equal(gpsCoords.lon, 72.62);
+  assert.equal(gpsCoords.coordSource, "onchain-policy-coordinates");
+
+  await assert.rejects(
+    () => verifyPolicyCoordinates("Multan", 24.86, 67.01),
+    (err) => err.statusCode === 400
+  );
+  await assert.rejects(
+    () => verifyPolicyCoordinates("CustomHub", -95, 200),
+    (err) => err.statusCode === 400
+  );
+});
+
+test("8. End-to-end backend oracle pipeline: timestamp/threshold checks -> signed attestation -> on-chain verification", async () => {
+  const ctx = await setupEvm();
+  try {
+    await (await ctx.pool.fundPool({ value: ethers.parseEther("1.0") })).wait();
+    const user1Addr = await ctx.user1.getAddress();
+
+    await (
+      await ctx.pool
+        .connect(ctx.user1)
+        .buyPolicy("Lahore", "Extreme Heat (°C)", 40n, 30 * ONE_DAY, {
+          value: ethers.parseEther("0.1"),
+        })
+    ).wait();
+
+    const latestBlock = await ctx.provider.getBlock("latest");
+    const nowTs = Number(latestBlock.timestamp);
+    const rpcQueryFn = async (fn) => fn(ctx.provider);
+
+    // A) Stale Open-Meteo timestamp (> 3600s old) must fail with 502
+    const staleIso = new Date((nowTs - 4000) * 1000).toISOString().slice(0, 16);
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "live",
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+          weatherFetchFn: async () => ({
+            ok: true,
+            json: async () => ({
+              latitude: 31.52,
+              longitude: 74.35,
+              current: { time: staleIso, temperature_2m: 44, precipitation: 0 },
+            }),
+          }),
+        }),
+      (err) => err.statusCode === 502
+    );
+
+    // B) Future upstream timestamp (+600s) must fail with 502
+    const futureIso = new Date((nowTs + 600) * 1000).toISOString().slice(0, 16);
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "live",
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+          weatherFetchFn: async () => ({
+            ok: true,
+            json: async () => ({
+              latitude: 31.52,
+              longitude: 74.35,
+              current: { time: futureIso, temperature_2m: 44, precipitation: 0 },
+            }),
+          }),
+        }),
+      (err) => err.statusCode === 502
+    );
+
+    // C) Below-threshold live observation must fail with 422
+    const freshIso = new Date(nowTs * 1000).toISOString().slice(0, 16);
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "live",
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+          weatherFetchFn: async () => ({
+            ok: true,
+            json: async () => ({
+              latitude: 31.52,
+              longitude: 74.35,
+              current: { time: freshIso, temperature_2m: 36.2, precipitation: 0 },
+            }),
+          }),
+        }),
+      (err) => err.statusCode === 422 && err.details.observedValue === 36.2
+    );
+
+    // D) Controlled simulation mode explicitly marks TEST_SIMULATION
+    const simAtt = await generateOracleAttestationPayload({
+      policyId: 1,
+      mode: "simulate",
+      simulatedObservedValue: 50,
+      contractAddress: ctx.poolAddress,
+      oraclePrivateKey: ctx.oracleWallet.privateKey,
+      rpcQueryFn,
+      nowFn: () => nowTs,
+    });
+    assert.equal(simAtt.eventType, "TEST_SIMULATION");
+    assert.equal(simAtt.isSimulated, true);
+    assert.ok(simAtt.simulationNotice.includes("TEST SIMULATION"));
+
+    // E) Verified breaching observation -> backend signs -> AvaShieldV2 claim & payout
+    const liveAtt = await generateOracleAttestationPayload({
+      policyId: 1,
+      mode: "live",
+      contractAddress: ctx.poolAddress,
+      oraclePrivateKey: ctx.oracleWallet.privateKey,
+      rpcQueryFn,
+      nowFn: () => nowTs,
+      weatherFetchFn: async () => ({
+        ok: true,
+        json: async () => ({
+          latitude: 31.52,
+          longitude: 74.35,
+          current: { time: freshIso, temperature_2m: 43.7, precipitation: 0 },
+        }),
+      }),
+    });
+    assert.equal(liveAtt.eventType, "VERIFIED_LIVE_OBSERVATION");
+    assert.equal(liveAtt.isSimulated, false);
+    assert.equal(liveAtt.observedValue, 43);
+    assert.equal(liveAtt.validityWindow.maxAgeSeconds, 3600);
+
+    const balBefore = await ctx.provider.getBalance(user1Addr);
+    const tx = await ctx.pool
+      .connect(ctx.user1)
+      .claimWithAttestation(
+        BigInt(liveAtt.policyId),
+        BigInt(liveAtt.observedValue),
+        BigInt(liveAtt.observedTimestamp),
+        liveAtt.dataSourceHash,
+        liveAtt.isSimulated,
+        liveAtt.signature,
+        { gasLimit: 1_200_000n }
+      );
+    const rec = await tx.wait();
+    const balAfter = await ctx.provider.getBalance(user1Addr, rec.blockNumber);
+    const gasPaid = rec.gasUsed * rec.gasPrice;
+    assert.equal(balAfter - balBefore + gasPaid, ethers.parseEther("0.4"));
+
+    const receiptId = await ctx.cert.claimReceiptTokenId(1n);
+    const verified = await ctx.cert.verifyCertificate(receiptId);
+    assert.equal(verified.data.isSimulated, false);
+
+    // F) Duplicate request rejected after on-chain settlement
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "live",
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+        }),
+      (err) => err.statusCode === 409
+    );
+  } finally {
+    await ctx.gProvider.disconnect();
+  }
+});
+
+test("9. Live Open-Meteo HTTPS telemetry and server-only Oracle health check", async () => {
+  const live = await fetchCityForecast(PAKISTAN_CITIES[0]);
+  assert.equal(typeof live.temperature, "number");
+  assert.equal(typeof live.precipitation, "number");
+  assert.ok(live.observedAtIso.endsWith("Z"));
+  assert.ok(live.historical.length >= 2);
+  assert.ok(live.historicalHourly.length >= 1);
+  assert.ok(live.daily.length >= 3);
+
+  const analysis = analyzeCityWeather(PAKISTAN_CITIES[0], live);
+  assert.ok(analysis.riskScore >= 5 && analysis.riskScore <= 100);
+  assert.ok(analysis.methodology.formula.includes("HumidityBonus"));
+
+  const loc = await resolveUserLocationDetails(30.16, 71.52);
+  assert.match(loc.name, /\(30\.16, 71\.52\)$/);
+
+  const testSigner = ethers.Wallet.createRandom();
+  const health = await getOracleHealthStatus({
+    oraclePrivateKey: testSigner.privateKey,
+  });
+  assert.equal(health.status, "operational");
+  assert.equal(health.oracleSigner, testSigner.address);
+  assert.equal("privateKey" in health, false);
+  assert.equal(health.supportedRegions.length, PAKISTAN_CITIES.length);
 });

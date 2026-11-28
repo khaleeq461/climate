@@ -332,8 +332,8 @@ export default function DashboardView({
                           <>
                             <span className="text-[11px] text-slate-400">
                               {isBreached
-                                ? "Live Open-Meteo breach eligible for instant oracle attestation."
-                                : "Live weather below threshold. Test controlled simulation for Fuji demo:"}
+                                ? "Verified Open-Meteo reading breaches threshold — eligible for live oracle settlement."
+                                : "Live weather below trigger. Judges can run a TEST SIMULATION (stamped synthetic on-chain):"}
                             </span>
 
                             <div className="flex flex-wrap items-center gap-2">
@@ -361,16 +361,15 @@ export default function DashboardView({
                                   onClaimWithOracle(policy, "simulate")
                                 }
                                 disabled={isTriggering}
-                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E84142]/45 bg-[#E84142]/15 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#E84142]/30 disabled:opacity-60"
+                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-60"
                               >
                                 {isTriggering ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E84142]" />
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
                                 ) : (
-                                  <FlaskConical className="h-3.5 w-3.5 text-[#E84142]" />
+                                  <FlaskConical className="h-3.5 w-3.5 text-amber-300" />
                                 )}
                                 <span>
-                                  Simulate Controlled Climate Event (+10{" "}
-                                  {unit})
+                                  TEST SIMULATION (+10 {unit})
                                 </span>
                               </button>
                             </div>
@@ -455,15 +454,22 @@ export default function DashboardView({
                     <div className="p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                              isClaim
-                                ? "bg-[#10B981]/20 text-[#6ee7b7]"
-                                : "bg-[#E84142]/20 text-[#fda4af]"
-                            }`}
-                          >
-                            {isClaim ? "Claim Receipt NFT" : "Policy NFT"}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                isClaim
+                                  ? "bg-[#10B981]/20 text-[#6ee7b7]"
+                                  : "bg-[#E84142]/20 text-[#fda4af]"
+                              }`}
+                            >
+                              {isClaim ? "Claim Receipt NFT" : "Policy NFT"}
+                            </span>
+                            {isClaim && cert.isSimulated && (
+                              <span className="rounded-md border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200">
+                                TEST SIMULATION
+                              </span>
+                            )}
+                          </div>
                           <h3 className="mt-1.5 text-base font-bold text-white">
                             {decoded?.name || `Certificate #${cert.tokenId}`}
                           </h3>
@@ -580,16 +586,20 @@ export default function DashboardView({
                   className="glass-card-subtle flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5 text-xs"
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded bg-[#10B981]/20 px-2 py-0.5 font-mono text-[10px] font-bold text-[#6ee7b7]">
                         PayoutExecuted
                       </span>
                       <span className="font-semibold text-white">
                         {ev.summary}
                       </span>
-                      {ev.isSimulated && (
-                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                          Controlled Test Simulation
+                      {ev.isSimulated ? (
+                        <span className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          TEST SIMULATION (NOT GENUINE WEATHER)
+                        </span>
+                      ) : (
+                        <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                          LIVE OPEN-METEO ORACLE
                         </span>
                       )}
                     </div>
@@ -665,6 +675,11 @@ export default function DashboardView({
                       {ev.type}
                     </span>
                     <span className="text-slate-200">{ev.summary}</span>
+                    {ev.isSimulated && (
+                      <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                        TEST SIMULATION
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3">

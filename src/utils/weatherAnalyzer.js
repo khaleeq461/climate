@@ -1,13 +1,39 @@
-export async function fetchCityForecast(city) {
+function toUtcIso(timeStr) {
+  if (!timeStr || typeof timeStr !== "string") {
+    return new Date().toISOString();
+  }
+  if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(timeStr)) return timeStr;
+  return timeStr.length === 16 ? `${timeStr}:00Z` : `${timeStr}Z`;
+}
+
+export async function fetchCityForecast(city, fetchFn = fetch) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,precipitation_sum&past_days=3&forecast_days=5&timezone=auto`;
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const url = new URL("https://api.open-meteo.com/v1/forecast");
+    url.searchParams.set("latitude", String(city.lat));
+    url.searchParams.set("longitude", String(city.lon));
+    url.searchParams.set(
+      "current",
+      "temperature_2m,relative_humidity_2m,precipitation,rain,wind_speed_10m,apparent_temperature,surface_pressure"
+    );
+    url.searchParams.set("hourly", "temperature_2m,precipitation");
+    url.searchParams.set("daily", "temperature_2m_max,precipitation_sum");
+    url.searchParams.set("past_days", "3");
+    url.searchParams.set("forecast_days", "5");
+    url.searchParams.set("timezone", "GMT");
+
+    const res = await fetchFn(url.toString(), { signal: controller.signal });
+    if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
     const data = await res.json();
     const current = data?.current;
     const dailyRaw = data?.daily;
+    const hourlyRaw = data?.hourly;
+
+    const observedAtIso = toUtcIso(current?.time);
+    const observedAtUnix = Math.floor(Date.parse(observedAtIso) / 1000);
+    const todayDate = observedAtIso.slice(0, 10);
+
     const dailyTimes = Array.isArray(dailyRaw?.time) ? dailyRaw.time : [];
     const dailyTemps = Array.isArray(dailyRaw?.temperature_2m_max)
       ? dailyRaw.temperature_2m_max
@@ -15,9 +41,6 @@ export async function fetchCityForecast(city) {
     const dailyRains = Array.isArray(dailyRaw?.precipitation_sum)
       ? dailyRaw.precipitation_sum
       : [];
-
-    const observedAtIso = current?.time || new Date().toISOString();
-    const todayDate = String(observedAtIso).slice(0, 10);
 
     const allDays = dailyTimes.map((dateStr, idx) => ({
       date: dateStr,
@@ -29,29 +52,65 @@ export async function fetchCityForecast(city) {
     const historical = allDays.filter((d) => d.kind === "observed");
     const forecast = allDays.filter((d) => d.kind === "forecast");
 
+    const hourlyTimes = Array.isArray(hourlyRaw?.time) ? hourlyRaw.time : [];
+    const hourlyTemps = Array.isArray(hourlyRaw?.temperature_2m)
+      ? hourlyRaw.temperature_2m
+      : [];
+    const hourlyRains = Array.isArray(hourlyRaw?.precipitation)
+      ? hourlyRaw.precipitation
+      : [];
+
+    const observedHours = [];
+    for (let i = 0; i < hourlyTimes.length; i += 1) {
+      const hIso = toUtcIso(hourlyTimes[i]);
+      const hUnix = Date.parse(hIso);
+      const obsUnix = Date.parse(observedAtIso);
+      if (Number.isFinite(hUnix) && Number.isFinite(obsUnix) && hUnix <= obsUnix) {
+        observedHours.push({
+          timeIso: hIso,
+          temperature: typeof hourlyTemps[i] === "number" ? hourlyTemps[i] : null,
+          precipitation: typeof hourlyRains[i] === "number" ? hourlyRains[i] : null,
+          kind: "observed",
+        });
+      }
+    }
+
     return {
       name: city.name,
+      lat: typeof data?.latitude === "number" ? data.latitude : city.lat,
+      lon: typeof data?.longitude === "number" ? data.longitude : city.lon,
+      elevation:
+        typeof data?.elevation === "number" ? `${Math.round(data.elevation)}m` : city.elevation,
       temperature:
-        typeof current?.temperature_2m === "number"
-          ? current.temperature_2m
+        typeof current?.temperature_2m === "number" ? current.temperature_2m : null,
+      apparentTemperature:
+        typeof current?.apparent_temperature === "number"
+          ? current.apparent_temperature
           : null,
       humidity:
         typeof current?.relative_humidity_2m === "number"
           ? current.relative_humidity_2m
           : null,
       precipitation:
-        typeof current?.precipitation === "number"
-          ? current.precipitation
-          : null,
+        typeof current?.precipitation === "number" ? current.precipitation : null,
+      rain: typeof current?.rain === "number" ? current.rain : null,
       windSpeed:
-        typeof current?.wind_speed_10m === "number"
-          ? current.wind_speed_10m
-          : null,
+        typeof current?.wind_speed_10m === "number" ? current.wind_speed_10m : null,
+      pressure:
+        typeof current?.surface_pressure === "number" ? current.surface_pressure : null,
       observedAtIso,
+      observedAtUnix: Number.isFinite(observedAtUnix) ? observedAtUnix : null,
       timezone: data?.timezone_abbreviation || data?.timezone || "UTC",
-      sourceAttribution: "Open-Meteo Weather API (ECMWF / GFS Telemetry)",
+      sourceAttribution: "Open-Meteo Weather API (ECMWF / GFS Verified Telemetry)",
       historical,
+      historicalHourly: observedHours.slice(-8),
       daily: forecast.length > 0 ? forecast : allDays,
+      dataBoundary: {
+        observedNote:
+          "Current & past timestamps represent measured environmental observations eligible for oracle verification.",
+        forecastNote:
+          "5-day projections represent predictive weather models only and never trigger claim payouts.",
+      },
     };
   } finally {
     clearTimeout(timeoutId);
@@ -75,8 +134,9 @@ export async function resolveUserLocationDetails(lat, lon) {
       data?.city ||
       data?.locality ||
       data?.principalSubdivision ||
-      fallbackName;
-    const name = baseCity.includes("GPS") ? baseCity : `${baseCity} (GPS)`;
+      "Detected Site";
+    const cleanBase = String(baseCity).replace(/\s*\(GPS\)\s*/gi, "").trim();
+    const name = `${cleanBase} (${roundedLat}, ${roundedLon})`;
     const regionParts = [data?.principalSubdivision, data?.countryName].filter(
       Boolean
     );
@@ -86,7 +146,7 @@ export async function resolveUserLocationDetails(lat, lon) {
       lat: roundedLat,
       lon: roundedLon,
       region: regionParts.join(", ") || "Live GPS Coordinates",
-      riskTag: "Live Detected Location",
+      riskTag: "Live GPS Telemetry",
       elevation: "GPS",
       isUserLocation: true,
     };
@@ -96,7 +156,7 @@ export async function resolveUserLocationDetails(lat, lon) {
       lat: roundedLat,
       lon: roundedLon,
       region: "Live GPS Coordinates",
-      riskTag: "Live Detected Location",
+      riskTag: "Live GPS Telemetry",
       elevation: "GPS",
       isUserLocation: true,
     };
@@ -114,11 +174,24 @@ export function analyzeCityWeather(city, weather) {
       peakTemp5d: null,
       peakRain5d: null,
       totalRain5d: null,
+      observedTemp: null,
+      observedRain: null,
+      observedHeatPct: 0,
+      observedRainPct: 0,
       heatPct: 0,
       rainPct: 0,
       advisory: `Awaiting live Open-Meteo telemetry for ${city?.name || "city"}.`,
       suggestedThreshold: 40,
       suggestedHazard: "Extreme Heat (°C)",
+      methodology: {
+        formula: "min(100, max(Heat %, Rain %) + HumidityBonus)",
+        heatWeightPct: 0,
+        rainWeightPct: 0,
+        humidityBonus: 0,
+        windSpeed: null,
+        triggerTargets: { heatFloor: 35, heatTail: 40, rainFloor: 30, rainTail: 50 },
+        note: "Forecast data informs risk planning; only observed measurements settle oracle claims.",
+      },
     };
   }
 
@@ -128,6 +201,8 @@ export function analyzeCityWeather(city, weather) {
     typeof weather.precipitation === "number" ? weather.precipitation : 0;
   const humidity =
     typeof weather.humidity === "number" ? weather.humidity : 0;
+  const windSpeed =
+    typeof weather.windSpeed === "number" ? weather.windSpeed : null;
 
   const daily = Array.isArray(weather.daily) ? weather.daily : [];
   const dailyMaxTemps = daily
@@ -153,11 +228,14 @@ export function analyzeCityWeather(city, weather) {
     dailyRainSums.reduce((acc, v) => acc + v, 0).toFixed(1)
   );
 
+  const observedHeatPct = Math.min(100, Math.max(0, Math.round((currentTemp / 40) * 100)));
+  const observedRainPct = Math.min(100, Math.max(0, Math.round((currentRain / 50) * 100)));
+
   const heatPct = Math.min(100, Math.max(0, Math.round((peakTemp5d / 40) * 100)));
   const rainPct = Math.min(100, Math.max(0, Math.round((peakRain5d / 50) * 100)));
 
-  const humidityStress = peakTemp5d >= 32 && humidity >= 65 ? 8 : 0;
-  const rawScore = Math.max(heatPct, rainPct) + humidityStress;
+  const humidityBonus = peakTemp5d >= 32 && humidity >= 65 ? 8 : 0;
+  const rawScore = Math.max(heatPct, rainPct) + humidityBonus;
   const riskScore = Math.min(100, Math.max(5, rawScore));
 
   let riskLevel = "Low";
@@ -173,13 +251,13 @@ export function analyzeCityWeather(city, weather) {
 
   let advisory;
   if (peakRain5d >= 50 || currentRain >= 50) {
-    advisory = `Critical rainfall forecast (${peakRain5d} mm projected peak) in ${city?.name}. Heavy Rainfall parametric trigger (≥ 50 mm) is threatened.`;
+    advisory = `Critical rainfall threshold alert (${peakRain5d} mm projected peak) in ${city?.name}. Heavy Rainfall parametric trigger (≥ 50 mm) is threatened.`;
   } else if (peakTemp5d >= 40 || currentTemp >= 40) {
     advisory = `Extreme heat alert (${peakTemp5d}°C projected peak) in ${city?.name}. Extreme Heat cover (≥ 40°C) is strongly advised.`;
   } else if (rainDominant && peakRain5d >= 15) {
     advisory = `Incoming rainfall forecast (${totalRain5d} mm cumulative 5-day rain). Watch monsoon trigger levels for ${city?.name}.`;
   } else if (peakTemp5d >= 32) {
-    advisory = `Warm conditions peaking at ${peakTemp5d}°C over the 5-day forecast (${heatPct}% of 40°C trigger). Preventive heat coverage available.`;
+    advisory = `Warm conditions peaking at ${peakTemp5d}°C over the 5-day forecast (${heatPct}% of 40°C tail trigger). Preventive heat coverage available.`;
   } else {
     advisory = `Stable observed conditions in ${city?.name} (5-day forecast peak ${peakTemp5d}°C, ${totalRain5d} mm rain). Good window to lock preventive cover.`;
   }
@@ -191,10 +269,23 @@ export function analyzeCityWeather(city, weather) {
     peakTemp5d,
     peakRain5d,
     totalRain5d,
+    observedTemp: currentTemp,
+    observedRain: currentRain,
+    observedHeatPct,
+    observedRainPct,
     heatPct,
     rainPct,
     advisory,
     suggestedThreshold,
     suggestedHazard,
+    methodology: {
+      formula: "min(100, max(Heat %, Rain %) + HumidityBonus)",
+      heatWeightPct: heatPct,
+      rainWeightPct: rainPct,
+      humidityBonus,
+      windSpeed,
+      triggerTargets: { heatFloor: 35, heatTail: 40, rainFloor: 30, rainTail: 50 },
+      note: "Forecast peaks shape risk index (0–100); only verified UTC observations unlock payouts.",
+    },
   };
 }

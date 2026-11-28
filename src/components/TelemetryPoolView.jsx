@@ -33,6 +33,7 @@ export default function TelemetryPoolView({
   lastWeatherSync,
   isLocating,
   poolStats,
+  oracleStatus,
   isFunding,
   onDetectLocation,
   onRefreshWeather,
@@ -44,6 +45,9 @@ export default function TelemetryPoolView({
   const analysis = analyzeCityWeather(activeCity, selectedWeather);
   const historicalDays = Array.isArray(selectedWeather?.historical)
     ? selectedWeather.historical
+    : [];
+  const historicalHours = Array.isArray(selectedWeather?.historicalHourly)
+    ? selectedWeather.historicalHourly
     : [];
   const forecastDays = Array.isArray(selectedWeather?.daily)
     ? selectedWeather.daily
@@ -149,16 +153,19 @@ export default function TelemetryPoolView({
             </div>
             <div>
               <h2 className="text-lg font-bold text-white">
-                Weather Intelligence: Observed vs. Forecast Telemetry
+                Weather Intelligence: Verified Observations vs. Forecasts
               </h2>
               <p className="text-xs text-slate-400">
-                Source:{" "}
+                Attribution:{" "}
                 {selectedWeather?.sourceAttribution ||
                   "Open-Meteo Weather API"}{" "}
                 {selectedWeather?.observedAtIso
-                  ? `· Observation Timestamp: ${selectedWeather.observedAtIso} (${selectedWeather.timezone || "Local"})`
+                  ? `· UTC Observation: ${selectedWeather.observedAtIso}`
                   : ""}
-                {lastWeatherSync ? ` · Synced ${lastWeatherSync}` : ""}
+                {selectedWeather?.lat != null && selectedWeather?.lon != null
+                  ? ` · Coords (${selectedWeather.lat}, ${selectedWeather.lon})`
+                  : ""}
+                {lastWeatherSync ? ` · UI Synced ${lastWeatherSync}` : ""}
               </p>
             </div>
           </div>
@@ -194,6 +201,29 @@ export default function TelemetryPoolView({
           </div>
         </div>
 
+        {/* Backend Oracle Attestation Guardrail Strip */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#10B981]/25 bg-[#10B981]/8 px-3.5 py-2.5 text-[11px] text-emerald-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[#10B981]" />
+            <span>
+              <strong>Backend Oracle Signer:</strong>{" "}
+              <code className="font-mono text-white">
+                {oracleStatus?.oracleSigner
+                  ? `${oracleStatus.oracleSigner.slice(0, 8)}...${oracleStatus.oracleSigner.slice(-6)}`
+                  : "Serverless /api/oracle-attest"}
+              </code>{" "}
+              · Keys isolated server-side
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-emerald-200">
+            <span>
+              Validity: {oracleStatus?.attestationValiditySeconds || 3600}s (1h)
+            </span>
+            <span>Coords: Registry + On-Chain Bound</span>
+            <span>Replay: On-Chain Digest Guard</span>
+          </div>
+        </div>
+
         {weatherError && (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
@@ -210,7 +240,7 @@ export default function TelemetryPoolView({
           />
         </div>
 
-        {/* Climate Risk Analyzer + Observed Historical vs Forecast Split */}
+        {/* Current Observed Snapshot + Transparent Risk Methodology */}
         <div className="glass-card-subtle mt-4 rounded-2xl p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div className="flex items-center gap-2">
@@ -234,17 +264,144 @@ export default function TelemetryPoolView({
             </button>
           </div>
 
+          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
+            <div className="rounded-xl border border-[#10B981]/25 bg-[#10B981]/5 p-3 lg:col-span-6">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                <span>Observed Conditions (Oracle Trigger Source)</span>
+                <span className="rounded bg-[#10B981]/20 px-1.5 py-0.5 text-[9px]">
+                  VERIFIED FEED
+                </span>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2 font-mono text-xs">
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Temp</div>
+                  <div className="font-bold text-white">
+                    {selectedWeather?.temperature != null
+                      ? `${selectedWeather.temperature}°C`
+                      : "--"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Feels Like</div>
+                  <div className="font-bold text-amber-200">
+                    {selectedWeather?.apparentTemperature != null
+                      ? `${selectedWeather.apparentTemperature}°C`
+                      : "--"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Precip</div>
+                  <div className="font-bold text-sky-300">
+                    {selectedWeather?.precipitation != null
+                      ? `${selectedWeather.precipitation} mm`
+                      : "--"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Humidity</div>
+                  <div className="font-bold text-slate-200">
+                    {selectedWeather?.humidity != null
+                      ? `${selectedWeather.humidity}%`
+                      : "--"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Wind</div>
+                  <div className="font-bold text-slate-200">
+                    {selectedWeather?.windSpeed != null
+                      ? `${selectedWeather.windSpeed} km/h`
+                      : "--"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Pressure</div>
+                  <div className="font-bold text-slate-200">
+                    {selectedWeather?.pressure != null
+                      ? `${Math.round(selectedWeather.pressure)} hPa`
+                      : "--"}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-400/20 bg-sky-500/5 p-3 lg:col-span-6">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                <span>Transparent Risk Scoring Methodology</span>
+                <span className="font-mono text-white">
+                  Score: {analysis.riskScore}/100 ({analysis.riskLevel})
+                </span>
+              </div>
+              <div className="mt-2 font-mono text-[11px] text-slate-200">
+                Formula:{" "}
+                <code className="rounded bg-black/35 px-1.5 py-0.5 text-sky-200">
+                  {analysis.methodology?.formula}
+                </code>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[11px]">
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Heat Ratio</div>
+                  <div className="font-bold text-[#fda4af]">
+                    {analysis.methodology?.heatWeightPct ?? 0}% (of 40°C)
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Rain Ratio</div>
+                  <div className="font-bold text-sky-300">
+                    {analysis.methodology?.rainWeightPct ?? 0}% (of 50mm)
+                  </div>
+                </div>
+                <div className="rounded-lg bg-black/25 p-2">
+                  <div className="text-[10px] text-slate-400">Humidity Bonus</div>
+                  <div className="font-bold text-amber-300">
+                    +{analysis.methodology?.humidityBonus ?? 0} pts
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                {analysis.methodology?.note}
+              </p>
+            </div>
+          </div>
+
           <p className="mt-3 rounded-xl border border-white/5 bg-black/25 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
             <strong className="text-white">Telemetry Analysis:</strong>{" "}
             {analysis.advisory}
           </p>
+
+          {/* Past 8h Observed Hourly Timeline */}
+          {historicalHours.length > 0 && (
+            <div className="mt-4">
+              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                <History className="h-3.5 w-3.5" />
+                <span>Recent Observed Hourly Readings (UTC · Up to Latest Sync)</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+                {historicalHours.map((hr) => (
+                  <div
+                    key={hr.timeIso}
+                    className="rounded-lg border border-[#10B981]/20 bg-[#10B981]/5 px-2 py-1.5 text-center font-mono"
+                  >
+                    <div className="text-[10px] text-emerald-200">
+                      {hr.timeIso.slice(11, 16)}Z
+                    </div>
+                    <div className="mt-0.5 text-[11px] font-bold text-white">
+                      {hr.temperature != null ? `${hr.temperature}°` : "--"}
+                    </div>
+                    <div className="text-[10px] text-sky-300">
+                      {hr.precipitation != null ? `${hr.precipitation}mm` : "--"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Observed Historical */}
             <div>
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
                 <History className="h-3.5 w-3.5" />
-                <span>Observed Historical (Past 3 Days · Real Readings)</span>
+                <span>Observed Historical (Past 3 Days · Valid Measurements)</span>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {historicalDays.length > 0 ? (
@@ -277,7 +434,7 @@ export default function TelemetryPoolView({
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-300">
                 <CalendarDays className="h-3.5 w-3.5" />
                 <span>
-                  Forecast Projections (Today + Next 4 Days · Predictive Only)
+                  Forecast Projections (5-Day NWP · Not Eligible for Payouts)
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-1.5">
