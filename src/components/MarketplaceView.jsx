@@ -5,7 +5,10 @@ import {
   Sparkles,
   ThermometerSun,
 } from "lucide-react";
-import { PAKISTAN_CITIES } from "../constants/climateData";
+import {
+  PAKISTAN_CITIES,
+  getActuarialTerms,
+} from "../constants/climateData";
 import { analyzeCityWeather } from "../utils/weatherAnalyzer";
 import BuyPolicyForm from "./BuyPolicyForm";
 import StepGuideBar from "./StepGuideBar";
@@ -18,7 +21,7 @@ const MARKETPLACE_PLANS = [
     hazardLabel: "Heavy Rainfall (mm)",
     threshold: 50,
     durationDays: 30,
-    premium: "0.02",
+    premium: "0.01",
     audience: "KP farmers & watershed households",
   },
   {
@@ -28,7 +31,7 @@ const MARKETPLACE_PLANS = [
     hazardLabel: "Extreme Heat (°C)",
     threshold: 42,
     durationDays: 30,
-    premium: "0.02",
+    premium: "0.01",
     audience: "Outdoor workers & cotton growers",
   },
   {
@@ -38,7 +41,7 @@ const MARKETPLACE_PLANS = [
     hazardLabel: "Heavy Rainfall (mm)",
     threshold: 45,
     durationDays: 14,
-    premium: "0.02",
+    premium: "0.015",
     audience: "Coastal small businesses & commuters",
   },
   {
@@ -103,6 +106,8 @@ export default function MarketplaceView({
             onChangePremium={onChangePremium}
             durationDays={durationDays}
             onChangeDurationDays={onChangeDurationDays}
+            poolBalance={poolStats.poolBalance}
+            reservedLiability={poolStats.reservedLiability}
             freeLiquidity={poolStats.freeLiquidity}
             weatherByCity={weatherByCity}
             weatherLoading={weatherLoading}
@@ -146,7 +151,12 @@ export default function MarketplaceView({
                 const analysis = analyzeCityWeather(cityObj, w);
                 const isRain = plan.hazardLabel.includes("Rain");
                 const Icon = isRain ? CloudRain : ThermometerSun;
-                const payout = (Number(plan.premium) * 4).toFixed(2);
+                const terms = getActuarialTerms(
+                  plan.hazardLabel,
+                  plan.threshold,
+                  plan.premium
+                );
+                const payout = terms.payoutAvax.toFixed(3);
                 const isActiveSelection =
                   selectedCity === plan.city &&
                   selectedHazard === plan.hazardLabel;
@@ -211,7 +221,7 @@ export default function MarketplaceView({
                         </div>
                         <div>
                           <div className="text-[10px] text-slate-400">
-                            4x Cover
+                            {terms.multiplier.toFixed(1)}x Cover
                           </div>
                           <div className="font-mono text-xs font-bold text-[#10B981]">
                             {payout} AVAX

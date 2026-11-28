@@ -49,7 +49,7 @@ export default function JudgeGuideView({
       tab: "telemetry",
     },
     {
-      label: "5. Purchase parametric policy (reserves 4x liquidity)",
+      label: "5. Purchase parametric policy (reserves tiered 2.5x–4.0x liquidity)",
       done: hasPolicy,
       tab: "marketplace",
     },

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+
 interface IAvaShieldCertificate {
     function mintPolicyCertificate(
         address _recipient,
@@ -29,15 +35,42 @@ interface IAvaShieldCertificate {
 
 /**
  * @title AvaShieldV2
- * @notice Security-hardened parametric climate micro-insurance pool with:
- *         - ECDSA oracle attestation verification
- *         - Attestation replay protection
- *         - Reserved solvency accounting (4x payout backing across all active policies)
- *         - Policy expiration & liquidity release
- *         - ReentrancyGuard & Emergency Pausable controls
- *         - Automated ERC-721 Policy & Claim Receipt certificate issuance
+ * @notice OpenZeppelin-hardened Parametric Climate Micro-Insurance Pool on Avalanche Fuji.
+ * @dev Features:
+ *      - OpenZeppelin AccessControl (DEFAULT_ADMIN_ROLE, ORACLE_ROLE, PAUSER_ROLE), Pausable, ReentrancyGuard, ECDSA
+ *      - Actuarial tiered coverage calculation (4.0x strictly for severe tail triggers, 2.5x for moderate triggers)
+ *      - Pool utilization & single-policy exposure limits to preserve solvency across correlated events
+ *      - Strict policy-owner-only claiming (msg.sender == policy.holder), expiration enforcement, and replay protection
+ *      - Automated Soulbound ERC-721 Policy & Claim Receipt issuance
  */
-contract AvaShieldV2 {
+contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
+    using ECDSA for bytes32;
+    using MessageHashUtils for bytes32;
+
+    bytes32 public constant ORACLE_ROLE = keccak256("ORACLE_ROLE");
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+
+    uint256 public constant BPS_DENOMINATOR = 10_000;
+    uint256 public constant TAIL_MULTIPLIER_BPS = 40_000;     // 4.0x for severe tail-risk triggers
+    uint256 public constant MODERATE_MULTIPLIER_BPS = 25_000; // 2.5x for moderate risk triggers
+
+    uint256 public constant MIN_HEAT_THRESHOLD = 35;
+    uint256 public constant TAIL_HEAT_THRESHOLD = 40;
+    uint256 public constant MIN_RAIN_THRESHOLD = 30;
+    uint256 public constant TAIL_RAIN_THRESHOLD = 50;
+
+    uint256 public constant MIN_PREMIUM = 0.005 ether;
+    uint256 public constant MAX_PREMIUM = 10 ether;
+    uint256 public constant MIN_DURATION = 1 days;
+    uint256 public constant MAX_DURATION = 90 days;
+    uint256 public constant MAX_ATTESTATION_AGE = 1 hours;
+
+    enum PolicyStatus {
+        Active,
+        Claimed,
+        Expired
+    }
+
     struct Policy {
         uint256 id;
         address holder;
@@ -50,28 +83,22 @@ contract AvaShieldV2 {
         uint256 expiresAt;
         uint256 policyNftId;
         uint256 claimNftId;
+        PolicyStatus status;
         bool active;
         bool claimed;
         bool expired;
     }
 
-    uint256 public constant COVERAGE_MULTIPLIER = 4;
-    uint256 public constant MIN_DURATION = 1 days;
-    uint256 public constant MAX_DURATION = 90 days;
-    uint256 public constant MAX_ATTESTATION_AGE = 1 hours;
-    uint256 private constant _SECP256K1N_HALF =
-        0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
-
-    address public owner;
     address public oracleSigner;
     IAvaShieldCertificate public certificateContract;
 
-    bool public paused;
-    uint256 private _lock = 1;
-    uint256 private _nextPolicyId = 1;
+    uint256 public maxSinglePolicyBps = 8_000;     // Max 80% of post-premium pool on a single policy
+    uint256 public maxPoolUtilizationBps = 9_000;  // Max 90% of pool reserved across all active policies
 
+    uint256 private _nextPolicyId = 1;
     uint256 public totalActivePolicies;
     uint256 public totalReservedLiability;
+    uint256 public totalPremiumsCollected;
     uint256 public totalPayoutsDisbursed;
 
     mapping(uint256 => Policy) public policies;
@@ -82,18 +109,33 @@ contract AvaShieldV2 {
     event ExcessLiquidityWithdrawn(address indexed to, uint256 amount, uint256 remainingBalance);
     event OracleSignerUpdated(address indexed previousSigner, address indexed newSigner);
     event CertificateContractUpdated(address indexed previousCert, address indexed newCert);
-    event EmergencyPaused(address indexed account);
-    event EmergencyUnpaused(address indexed account);
-    event PolicyCreated(
+    event RiskCapsUpdated(uint256 maxSinglePolicyBps, uint256 maxPoolUtilizationBps);
+    event PolicyPurchased(
         uint256 indexed policyId,
         address indexed holder,
         string city,
         string hazardType,
         uint256 threshold,
         uint256 premium,
-        uint256 payoutAmount,
+        uint256 coverageAmount,
+        uint256 createdAt,
         uint256 expiresAt,
         uint256 policyNftId
+    );
+    event OracleObservationRecorded(
+        uint256 indexed policyId,
+        address indexed oracleSigner,
+        uint256 observedValue,
+        uint256 observedTimestamp,
+        bytes32 dataSourceHash,
+        bytes32 attestationDigest,
+        bool isSimulated
+    );
+    event ClaimSubmitted(
+        uint256 indexed policyId,
+        address indexed claimant,
+        uint256 observedValue,
+        bytes32 attestationDigest
     );
     event PayoutExecuted(
         uint256 indexed policyId,
@@ -111,15 +153,16 @@ contract AvaShieldV2 {
         uint256 releasedLiability
     );
 
-    error NotOwner();
-    error ContractPaused();
-    error ReentrancyBlocked();
     error ZeroAddress();
     error InvalidDuration();
     error InvalidAmount();
     error InvalidParameters();
+    error ThresholdBelowActuarialFloor();
+    error MaxSinglePolicyExposureExceeded();
+    error MaxPoolUtilizationExceeded();
     error InsufficientFreeLiquidity();
     error PolicyDoesNotExist();
+    error NotPolicyOwner();
     error PolicyNotActive();
     error PolicyHasExpired();
     error PolicyNotYetExpired();
@@ -132,61 +175,62 @@ contract AvaShieldV2 {
     error InvalidOracleSignature();
     error PayoutTransferFailed();
 
-    modifier onlyOwner() {
-        if (msg.sender != owner) revert NotOwner();
-        _;
-    }
-
-    modifier whenNotPaused() {
-        if (paused) revert ContractPaused();
-        _;
-    }
-
-    modifier nonReentrant() {
-        if (_lock != 1) revert ReentrancyBlocked();
-        _lock = 2;
-        _;
-        _lock = 1;
-    }
-
     constructor(address _oracleSigner, address _certificateContract) {
         if (_oracleSigner == address(0) || _certificateContract == address(0)) {
             revert ZeroAddress();
         }
-        owner = msg.sender;
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+        _grantRole(PAUSER_ROLE, msg.sender);
+        _grantRole(ORACLE_ROLE, _oracleSigner);
+
         oracleSigner = _oracleSigner;
         certificateContract = IAvaShieldCertificate(_certificateContract);
+
         emit OracleSignerUpdated(address(0), _oracleSigner);
         emit CertificateContractUpdated(address(0), _certificateContract);
     }
 
-    function pause() external onlyOwner {
-        paused = true;
-        emit EmergencyPaused(msg.sender);
+    function pause() external onlyRole(PAUSER_ROLE) {
+        _pause();
     }
 
-    function unpause() external onlyOwner {
-        paused = false;
-        emit EmergencyUnpaused(msg.sender);
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _unpause();
     }
 
-    function setOracleSigner(address _newSigner) external onlyOwner {
+    function setOracleSigner(address _newSigner) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (_newSigner == address(0)) revert ZeroAddress();
         address prev = oracleSigner;
+        if (prev != address(0)) {
+            _revokeRole(ORACLE_ROLE, prev);
+        }
         oracleSigner = _newSigner;
+        _grantRole(ORACLE_ROLE, _newSigner);
         emit OracleSignerUpdated(prev, _newSigner);
     }
 
-    function setCertificateContract(address _newCert) external onlyOwner {
+    function setCertificateContract(address _newCert) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (_newCert == address(0)) revert ZeroAddress();
         address prev = address(certificateContract);
         certificateContract = IAvaShieldCertificate(_newCert);
         emit CertificateContractUpdated(prev, _newCert);
     }
 
-    function transferOwnership(address _newOwner) external onlyOwner {
-        if (_newOwner == address(0)) revert ZeroAddress();
-        owner = _newOwner;
+    function setRiskCaps(
+        uint256 _maxSinglePolicyBps,
+        uint256 _maxPoolUtilizationBps
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (
+            _maxSinglePolicyBps == 0 ||
+            _maxSinglePolicyBps > BPS_DENOMINATOR ||
+            _maxPoolUtilizationBps == 0 ||
+            _maxPoolUtilizationBps > BPS_DENOMINATOR
+        ) {
+            revert InvalidParameters();
+        }
+        maxSinglePolicyBps = _maxSinglePolicyBps;
+        maxPoolUtilizationBps = _maxPoolUtilizationBps;
+        emit RiskCapsUpdated(_maxSinglePolicyBps, _maxPoolUtilizationBps);
     }
 
     function fundPool() external payable {
@@ -200,13 +244,10 @@ contract AvaShieldV2 {
         }
     }
 
-    /**
-     * @notice Allows owner to withdraw ONLY unreserved excess liquidity so active policies remain 100% backed.
-     */
     function withdrawExcessLiquidity(
         address payable _to,
         uint256 _amount
-    ) external onlyOwner nonReentrant {
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         if (_to == address(0)) revert ZeroAddress();
         if (_amount == 0) revert InvalidAmount();
         uint256 freeLiquidity = address(this).balance - totalReservedLiability;
@@ -218,7 +259,31 @@ contract AvaShieldV2 {
     }
 
     /**
-     * @notice Purchase a parametric micro-insurance policy with on-chain 4x solvency reservation and Policy NFT.
+     * @notice Actuarial coverage formula preventing adverse selection.
+     * @dev Severe tail thresholds (>= 40C heat or >= 50mm rain) qualify for 4.0x;
+     *      moderate thresholds (35-39C heat or 30-49mm rain) receive 2.5x.
+     */
+    function calculateCoverage(
+        string memory _hazardType,
+        uint256 _threshold,
+        uint256 _premium
+    ) public pure returns (uint256 coverageAmount, uint256 multiplierBps) {
+        if (_isRainHazard(_hazardType)) {
+            if (_threshold < MIN_RAIN_THRESHOLD) revert ThresholdBelowActuarialFloor();
+            multiplierBps = _threshold >= TAIL_RAIN_THRESHOLD
+                ? TAIL_MULTIPLIER_BPS
+                : MODERATE_MULTIPLIER_BPS;
+        } else {
+            if (_threshold < MIN_HEAT_THRESHOLD) revert ThresholdBelowActuarialFloor();
+            multiplierBps = _threshold >= TAIL_HEAT_THRESHOLD
+                ? TAIL_MULTIPLIER_BPS
+                : MODERATE_MULTIPLIER_BPS;
+        }
+        coverageAmount = (_premium * multiplierBps) / BPS_DENOMINATOR;
+    }
+
+    /**
+     * @notice Purchase a parametric micro-insurance policy with actuarial risk caps and Policy NFT minting.
      */
     function buyPolicy(
         string calldata _city,
@@ -226,7 +291,7 @@ contract AvaShieldV2 {
         uint256 _threshold,
         uint256 _durationSeconds
     ) external payable nonReentrant whenNotPaused returns (uint256 policyId) {
-        if (msg.value == 0) revert InvalidAmount();
+        if (msg.value < MIN_PREMIUM || msg.value > MAX_PREMIUM) revert InvalidAmount();
         if (bytes(_city).length == 0 || bytes(_hazardType).length == 0 || _threshold == 0) {
             revert InvalidParameters();
         }
@@ -234,17 +299,25 @@ contract AvaShieldV2 {
             revert InvalidDuration();
         }
 
-        uint256 payoutAmount = msg.value * COVERAGE_MULTIPLIER;
-        // address(this).balance already includes msg.value
-        if (address(this).balance < totalReservedLiability + payoutAmount) {
+        (uint256 coverageAmount, ) = calculateCoverage(_hazardType, _threshold, msg.value);
+
+        uint256 poolBal = address(this).balance; // already includes msg.value
+        if (poolBal < totalReservedLiability + coverageAmount) {
             revert InsufficientFreeLiquidity();
+        }
+        if (coverageAmount * BPS_DENOMINATOR > poolBal * maxSinglePolicyBps) {
+            revert MaxSinglePolicyExposureExceeded();
+        }
+        if ((totalReservedLiability + coverageAmount) * BPS_DENOMINATOR > poolBal * maxPoolUtilizationBps) {
+            revert MaxPoolUtilizationExceeded();
         }
 
         policyId = _nextPolicyId++;
         uint256 expiresAt = block.timestamp + _durationSeconds;
 
-        totalReservedLiability += payoutAmount;
+        totalReservedLiability += coverageAmount;
         totalActivePolicies += 1;
+        totalPremiumsCollected += msg.value;
 
         uint256 nftId = certificateContract.mintPolicyCertificate(
             msg.sender,
@@ -252,7 +325,7 @@ contract AvaShieldV2 {
             _city,
             _hazardType,
             _threshold,
-            payoutAmount,
+            coverageAmount,
             block.timestamp,
             expiresAt
         );
@@ -264,11 +337,12 @@ contract AvaShieldV2 {
             hazardType: _hazardType,
             threshold: _threshold,
             premium: msg.value,
-            payoutAmount: payoutAmount,
+            payoutAmount: coverageAmount,
             createdAt: block.timestamp,
             expiresAt: expiresAt,
             policyNftId: nftId,
             claimNftId: 0,
+            status: PolicyStatus.Active,
             active: true,
             claimed: false,
             expired: false
@@ -276,21 +350,22 @@ contract AvaShieldV2 {
 
         _userPolicyIds[msg.sender].push(policyId);
 
-        emit PolicyCreated(
+        emit PolicyPurchased(
             policyId,
             msg.sender,
             _city,
             _hazardType,
             _threshold,
             msg.value,
-            payoutAmount,
+            coverageAmount,
+            block.timestamp,
             expiresAt,
             nftId
         );
     }
 
     /**
-     * @notice Settle an eligible active policy using a cryptographic EIP-191 attestation from `oracleSigner`.
+     * @notice Claim an eligible active policy owned by `msg.sender` using an ORACLE_ROLE attestation.
      */
     function claimWithAttestation(
         uint256 _policyId,
@@ -302,7 +377,10 @@ contract AvaShieldV2 {
     ) external nonReentrant whenNotPaused {
         Policy storage policy = policies[_policyId];
         if (policy.id == 0) revert PolicyDoesNotExist();
-        if (!policy.active || policy.claimed || policy.expired) revert PolicyNotActive();
+        if (msg.sender != policy.holder) revert NotPolicyOwner();
+        if (policy.status != PolicyStatus.Active || !policy.active || policy.claimed || policy.expired) {
+            revert PolicyNotActive();
+        }
         if (block.timestamp > policy.expiresAt) revert PolicyHasExpired();
         if (_observedTimestamp < policy.createdAt || _observedTimestamp > policy.expiresAt) {
             revert ObservationOutsideWindow();
@@ -310,7 +388,10 @@ contract AvaShieldV2 {
         if (_observedTimestamp > block.timestamp + 5 minutes) {
             revert ObservationFromFuture();
         }
-        if (block.timestamp > _observedTimestamp && block.timestamp - _observedTimestamp > MAX_ATTESTATION_AGE) {
+        if (
+            block.timestamp > _observedTimestamp &&
+            block.timestamp - _observedTimestamp > MAX_ATTESTATION_AGE
+        ) {
             revert AttestationExpired();
         }
         if (_observedValue < policy.threshold) revert ThresholdNotBreached();
@@ -328,15 +409,29 @@ contract AvaShieldV2 {
         );
 
         if (usedAttestations[ethSignedHash]) revert AttestationAlreadyUsed();
-        if (_recoverSigner(ethSignedHash, _signature) != oracleSigner) {
+
+        address recovered = ethSignedHash.recover(_signature);
+        if (!hasRole(ORACLE_ROLE, recovered)) {
             revert InvalidOracleSignature();
         }
 
         uint256 payoutAmount = policy.payoutAmount;
         if (address(this).balance < payoutAmount) revert InsufficientFreeLiquidity();
 
-        // Effects before external calls
+        emit ClaimSubmitted(_policyId, msg.sender, _observedValue, ethSignedHash);
+        emit OracleObservationRecorded(
+            _policyId,
+            recovered,
+            _observedValue,
+            _observedTimestamp,
+            _dataSourceHash,
+            ethSignedHash,
+            _isSimulated
+        );
+
+        // Effects before external interactions
         usedAttestations[ethSignedHash] = true;
+        policy.status = PolicyStatus.Claimed;
         policy.active = false;
         policy.claimed = true;
         totalActivePolicies -= 1;
@@ -373,14 +468,17 @@ contract AvaShieldV2 {
     }
 
     /**
-     * @notice Releases reserved liability for an expired, unclaimed policy.
+     * @notice Marks an expired policy as Expired and releases its reserved liability back to the pool.
      */
     function expirePolicy(uint256 _policyId) external nonReentrant {
         Policy storage policy = policies[_policyId];
         if (policy.id == 0) revert PolicyDoesNotExist();
-        if (!policy.active || policy.claimed || policy.expired) revert PolicyNotActive();
+        if (policy.status != PolicyStatus.Active || !policy.active || policy.claimed || policy.expired) {
+            revert PolicyNotActive();
+        }
         if (block.timestamp <= policy.expiresAt) revert PolicyNotYetExpired();
 
+        policy.status = PolicyStatus.Expired;
         policy.active = false;
         policy.expired = true;
         totalActivePolicies -= 1;
@@ -413,7 +511,7 @@ contract AvaShieldV2 {
                 _isSimulated
             )
         );
-        return keccak256(abi.encodePacked("\x19Ethereum Signed Message:\n32", messageHash));
+        return messageHash.toEthSignedMessageHash();
     }
 
     function getPoolBalance() external view returns (uint256) {
@@ -437,7 +535,7 @@ contract AvaShieldV2 {
         freeLiquidity = poolBalance > reservedLiability ? poolBalance - reservedLiability : 0;
         activePolicies = totalActivePolicies;
         payoutsDisbursed = totalPayoutsDisbursed;
-        isPaused = paused;
+        isPaused = paused();
     }
 
     function getUserPolicies(address _user) external view returns (Policy[] memory) {
@@ -449,22 +547,19 @@ contract AvaShieldV2 {
         return result;
     }
 
-    function _recoverSigner(
-        bytes32 _ethSignedHash,
-        bytes memory _signature
-    ) private pure returns (address) {
-        if (_signature.length != 65) return address(0);
-        bytes32 r;
-        bytes32 s;
-        uint8 v;
-        assembly {
-            r := mload(add(_signature, 32))
-            s := mload(add(_signature, 64))
-            v := byte(0, mload(add(_signature, 96)))
+    function _isRainHazard(string memory _hazardType) private pure returns (bool) {
+        bytes memory b = bytes(_hazardType);
+        if (b.length < 4) return false;
+        for (uint256 i = 0; i <= b.length - 4; i++) {
+            if (
+                (b[i] == "r" || b[i] == "R") &&
+                (b[i + 1] == "a" || b[i + 1] == "A") &&
+                (b[i + 2] == "i" || b[i + 2] == "I") &&
+                (b[i + 3] == "n" || b[i + 3] == "N")
+            ) {
+                return true;
+            }
         }
-        if (v < 27) v += 27;
-        if (v != 27 && v != 28) return address(0);
-        if (uint256(s) > _SECP256K1N_HALF) return address(0);
-        return ecrecover(_ethSignedHash, v, r, s);
+        return false;
     }
 }

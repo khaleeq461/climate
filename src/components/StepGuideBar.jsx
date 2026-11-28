@@ -21,7 +21,7 @@ export default function StepGuideBar({
     },
     {
       num: "03",
-      title: "Buy 4x Micro-Policy",
+      title: "Buy Micro-Policy",
       done: hasPolicy,
     },
     {

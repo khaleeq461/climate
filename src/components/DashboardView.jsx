@@ -262,7 +262,11 @@ export default function DashboardView({
 
                       <div className="rounded-xl bg-slate-900/75 p-3">
                         <div className="text-[11px] text-slate-400">
-                          Reserved Payout (4x)
+                          Reserved Payout (
+                          {Number(policy.premium) > 0
+                            ? `${(Number(policy.payoutAmount) / Number(policy.premium)).toFixed(1)}x`
+                            : "Cover"}
+                          )
                         </div>
                         <div className="mt-0.5 font-mono text-sm font-semibold text-[#10B981]">
                           {Number(policy.payoutAmount).toFixed(3)} AVAX
@@ -736,7 +740,13 @@ export default function DashboardView({
                 </span>
               </div>
               <div className="flex justify-between rounded-xl bg-slate-900/75 px-3.5 py-2.5">
-                <span className="text-slate-400">Premium / 4x Coverage</span>
+                <span className="text-slate-400">
+                  Premium / Cover (
+                  {Number(selectedPolicy.premium) > 0
+                    ? `${(Number(selectedPolicy.payoutAmount) / Number(selectedPolicy.premium)).toFixed(1)}x`
+                    : "Tiered"}
+                  )
+                </span>
                 <span className="font-mono font-semibold text-[#10B981]">
                   {selectedPolicy.premium} AVAX → {selectedPolicy.payoutAmount}{" "}
                   AVAX

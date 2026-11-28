@@ -75,8 +75,9 @@ export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
               3. AvaShieldV2 Pool Contract
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Verifies ECDSA signature, timestamp freshness, replay nonce,
-              policy window, and threshold before releasing 4x AVAX.
+              OpenZeppelin AccessControl, Pausable, ReentrancyGuard &amp; ECDSA
+              verify owner claims, trigger tiers (4.0x tail / 2.5x moderate), and
+              80%/90% exposure caps.
             </p>
           </div>
 
@@ -98,28 +99,28 @@ export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-5 w-5 text-amber-400" />
           <h2 className="text-xl font-bold text-white">
-            Oracle Trust Model &amp; Honest Limitations
+            Oracle Trust Model, Sustainability &amp; Limitations
           </h2>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="glass-card-subtle rounded-2xl p-4 text-xs leading-relaxed text-slate-300">
             <h3 className="font-bold text-white">
-              How Payout Authorization Works
+              Authorization &amp; Actuarial Sustainability Model
             </h3>
             <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
               <li>
                 Frontend weather readings are{" "}
-                <strong>never trusted for payouts</strong>.
+                <strong>never trusted for payouts</strong>. Only the policy
+                owner (<code className="font-mono">msg.sender == holder</code>)
+                can execute <code className="font-mono">claimWithAttestation</code>.
               </li>
               <li>
-                The serverless endpoint{" "}
                 <code className="font-mono text-sky-300">
                   /api/oracle-attest
                 </code>{" "}
-                independently queries Open-Meteo and checks policy state on
-                Avalanche Fuji before signing an EIP-191 digest bound to{" "}
-                <code className="font-mono">chainId</code>,{" "}
+                queries Open-Meteo server-side and signs an EIP-191 digest bound
+                to <code className="font-mono">chainId</code>,{" "}
                 <code className="font-mono">contractAddress</code>,{" "}
                 <code className="font-mono">policyId</code>,{" "}
                 <code className="font-mono">holder</code>,{" "}
@@ -127,12 +128,12 @@ export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
                 <code className="font-mono">isSimulated</code>.
               </li>
               <li>
-                Controlled testnet simulations are tagged{" "}
-                <code className="font-mono text-amber-300">
-                  isSimulated = true
-                </code>{" "}
-                on-chain in both <code className="font-mono">PayoutExecuted</code>{" "}
-                and the Claim Receipt NFT.
+                <strong>Why Flat 4x Was Upgraded:</strong> Flat 4.0x on low
+                triggers suffers adverse selection above 25% claim frequency.{" "}
+                <code className="font-mono">AvaShieldV2</code> restricts 4.0x
+                to tail events (≥ 40°C / ≥ 50mm), assigns 2.5x to moderate
+                events (35–39°C / 30–49mm), and caps single-policy (80%) and
+                pool utilization (90%) exposure.
               </li>
             </ul>
           </div>
@@ -143,25 +144,24 @@ export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
             </h3>
             <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
               <li>
-                <strong>Single Authorized Signer:</strong> Currently uses one
-                authorized backend ECDSA signer (
+                <strong>Single Authorized Signer:</strong> Currently uses one{" "}
+                <code className="font-mono">ORACLE_ROLE</code> ECDSA signer (
                 <code className="font-mono text-[11px]">
                   {ORACLE_SIGNER_ADDRESS}
                 </code>
-                ), which represents a single point of trust compared to
-                decentralized Chainlink DON quorum feeds.
+                ), representing a single point of trust compared to Chainlink
+                DON quorum feeds.
               </li>
               <li>
-                <strong>Static Hosting vs Serverless:</strong>{" "}
-                <code className="font-mono">/api/oracle-attest</code> runs in
-                local dev and Vercel Serverless Functions; pure static hosts
-                (like GitHub Pages) cannot sign oracle attestations.
+                <strong>Correlated Disaster Concentration:</strong> Pool solvency
+                can still be exhausted if many simultaneous extreme tail claims
+                occur faster than reinsurance capital replenishes free liquidity.
               </li>
               <li>
-                <strong>NFT Metadata Pinning:</strong> Defaults to verifiable
-                on-chain Base64 JSON <code className="font-mono">tokenURI</code>
-                ; live IPFS pinning activates when{" "}
-                <code className="font-mono">PINATA_JWT</code> is supplied.
+                <strong>Volatility &amp; Metadata Pinning:</strong> Coverage is
+                denominated in AVAX (subject to token price swings vs. USDC),
+                while NFTs default to Base64 on-chain metadata unless{" "}
+                <code className="font-mono">PINATA_JWT</code> is configured.
               </li>
             </ul>
           </div>
@@ -173,35 +173,35 @@ export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
         <div className="flex items-center gap-2">
           <Lock className="h-5 w-5 text-[#10B981]" />
           <h2 className="text-xl font-bold text-white">
-            Smart Contract Security Controls (Tested via Automated EVM Suite)
+            OpenZeppelin &amp; Pool Security Controls (Tested via EVM Suite)
           </h2>
         </div>
 
         <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[
             {
+              title: "OpenZeppelin AccessControl + Owner Claim",
+              desc: "DEFAULT_ADMIN_ROLE, ORACLE_ROLE, PAUSER_ROLE separation; only msg.sender == policy.holder can claim.",
+            },
+            {
               title: "ReentrancyGuard + CEI",
               desc: "Mutex lock + Effects-before-Interactions prevents recursive drain during AVAX transfers.",
             },
             {
               title: "ECDSA & Replay Guard",
-              desc: "Malleability-hardened ecrecover plus usedAttestations[digest] blocks signature reuse.",
+              desc: "OpenZeppelin ECDSA + usedAttestations[digest] + 1h freshness blocks signature malleability and reuse.",
             },
             {
-              title: "4x Solvency Accounting",
-              desc: "totalReservedLiability enforces 100% backing across all open policies before issuance.",
+              title: "Actuarial Tiers & Exposure Caps",
+              desc: "4.0x tail / 2.5x moderate tiers, 35°C/30mm floors, 80% single-policy cap, and 90% pool utilization limit.",
             },
             {
-              title: "Policy Expiration",
-              desc: "Policies carry explicit expiresAt; expirePolicy() releases unspent liability after expiry.",
+              title: "PolicyStatus Lifecycle & Expiry",
+              desc: "Explicit Active/Claimed/Expired enum; expirePolicy() releases unspent liability after expiresAt.",
             },
             {
-              title: "Soulbound Policy NFTs",
-              desc: "ERC-721 transferFrom/safeTransferFrom/approve revert while soulbound == true; duplicate mints blocked.",
-            },
-            {
-              title: "Emergency Pausable",
-              desc: "Governance can pause policy purchases and claims immediately if an oracle key is rotated.",
+              title: "Soulbound ERC-721 + Emergency Pause",
+              desc: "Non-transferable Policy/Claim NFTs (duplicate mint blocked) plus OpenZeppelin Pausable circuit breaker.",
             },
           ].map((item) => (
             <div

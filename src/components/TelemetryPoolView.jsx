@@ -62,11 +62,12 @@ export default function TelemetryPoolView({
               </h1>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              All active policies reserve 100% of their 4x potential payout in{" "}
+              All active policies reserve 100% of their tiered payout (4.0x tail
+              / 2.5x moderate) in{" "}
               <code className="font-mono text-slate-300">
                 totalReservedLiability
               </code>{" "}
-              before issuance.
+              within an 80% single-policy &amp; 90% pool utilization cap.
             </p>
           </div>
 

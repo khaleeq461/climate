@@ -14,9 +14,11 @@ import {
   PAKISTAN_CITIES,
   HAZARD_TYPES,
   PROTECTION_PRESETS,
+  ACTUARIAL_LIMITS,
+  getActuarialTerms,
 } from "../constants/climateData";
 
-const PREMIUM_PRESETS = ["0.01", "0.02", "0.05"];
+const PREMIUM_PRESETS = ["0.005", "0.01", "0.02"];
 const DURATION_OPTIONS = [
   { days: 7, label: "7 Days" },
   { days: 14, label: "14 Days" },
@@ -36,6 +38,8 @@ export default function BuyPolicyForm({
   onChangePremium,
   durationDays,
   onChangeDurationDays,
+  poolBalance = "0",
+  reservedLiability = "0",
   freeLiquidity,
   weatherByCity,
   weatherLoading,
@@ -53,12 +57,21 @@ export default function BuyPolicyForm({
   const cityWeather = weatherByCity[selectedCity];
 
   const numericPremium = parseFloat(premium);
-  const payoutNum =
-    !Number.isNaN(numericPremium) && numericPremium > 0 ? numericPremium * 4 : 0;
-  const payoutPreview = payoutNum.toFixed(2);
-  const freePlusPremium =
-    (Number(freeLiquidity) || 0) + (numericPremium || 0);
+  const terms = getActuarialTerms(selectedHazard, threshold, numericPremium);
+  const payoutNum = terms.payoutAvax;
+  const payoutPreview = payoutNum.toFixed(3);
+  const postPool = (Number(poolBalance) || Number(freeLiquidity) || 0) + (numericPremium || 0);
+  const postReserved = (Number(reservedLiability) || 0) + payoutNum;
+  const freePlusPremium = (Number(freeLiquidity) || 0) + (numericPremium || 0);
   const insufficientPool = payoutNum > 0 && payoutNum > freePlusPremium;
+  const exceedsSingleCap =
+    payoutNum > 0 && payoutNum > postPool * ACTUARIAL_LIMITS.maxSinglePolicyRatio;
+  const exceedsUtilCap =
+    payoutNum > 0 && postReserved > postPool * ACTUARIAL_LIMITS.maxPoolUtilizationRatio;
+  const invalidPremium =
+    Number.isNaN(numericPremium) ||
+    numericPremium < ACTUARIAL_LIMITS.minPremiumAvax ||
+    numericPremium > ACTUARIAL_LIMITS.maxPremiumAvax;
 
   return (
     <div className="glass-card rounded-2xl p-6">
@@ -66,8 +79,9 @@ export default function BuyPolicyForm({
         <div>
           <h2 className="text-lg font-bold text-white">Configure Policy</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Mints a soulbound ERC-721 Policy NFT and reserves 4x coverage from
-            unreserved pool liquidity.
+            Mints a soulbound ERC-721 Policy NFT and reserves tiered actuarial
+            coverage (4.0x tail / 2.5x moderate) in OpenZeppelin-hardened{" "}
+            <code className="font-mono">AvaShieldV2</code>.
           </p>
         </div>
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E84142]/15 text-[#E84142] ring-1 ring-[#E84142]/30">
@@ -222,7 +236,8 @@ export default function BuyPolicyForm({
             <input
               id="threshold-input"
               type="number"
-              min="1"
+              min={hazardObj.minThreshold}
+              max={hazardObj.maxThreshold}
               step="1"
               required
               value={threshold}
@@ -274,7 +289,8 @@ export default function BuyPolicyForm({
             <input
               id="premium-input"
               type="number"
-              min="0.001"
+              min={ACTUARIAL_LIMITS.minPremiumAvax}
+              max={ACTUARIAL_LIMITS.maxPremiumAvax}
               step="0.005"
               required
               value={premium}
@@ -308,27 +324,51 @@ export default function BuyPolicyForm({
           </div>
         </div>
 
-        {/* 4x Coverage Banner */}
+        {/* Actuarial Coverage Banner */}
         <div className="flex items-center justify-between rounded-xl border border-[#10B981]/35 bg-[#10B981]/10 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#10B981]">
             <Sparkles className="h-4 w-4 shrink-0" />
             <span>
-              4x Policy Payout: {payoutPreview} AVAX (if eligible &amp;
+              {terms.tierLabel}: {payoutPreview} AVAX (if eligible &amp;
               attested)
             </span>
           </div>
           <span className="rounded-md bg-[#10B981]/20 px-2 py-0.5 font-mono text-[11px] font-bold text-[#10B981]">
-            4.0x
+            {terms.multiplier.toFixed(1)}x
           </span>
         </div>
 
-        {insufficientPool && (
+        {terms.belowFloor && (
           <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <span>
-              Unreserved free pool liquidity ({Number(freeLiquidity).toFixed(3)}{" "}
-              AVAX) cannot reserve a {payoutPreview} AVAX payout. Lower premium
-              (e.g. 0.01–0.02 AVAX) or fund the pool first.
+              Trigger threshold must be ≥ {terms.minThreshold} {hazardObj.unit}{" "}
+              (actuarial floor). Tail tier (4.0x) activates at ≥{" "}
+              {terms.tailThreshold} {hazardObj.unit}.
+            </span>
+          </div>
+        )}
+
+        {!terms.belowFloor && invalidPremium && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              Contract requires premium between{" "}
+              {ACTUARIAL_LIMITS.minPremiumAvax} and{" "}
+              {ACTUARIAL_LIMITS.maxPremiumAvax} AVAX.
+            </span>
+          </div>
+        )}
+
+        {(insufficientPool || exceedsSingleCap || exceedsUtilCap) && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              {insufficientPool
+                ? `Unreserved free pool liquidity (${Number(freeLiquidity).toFixed(3)} AVAX) cannot reserve ${payoutPreview} AVAX.`
+                : exceedsSingleCap
+                  ? `Payout (${payoutPreview} AVAX) exceeds the 80% single-policy exposure cap on post-premium pool (${postPool.toFixed(3)} AVAX).`
+                  : `Total reserved liability would exceed the 90% pool utilization limit. Lower premium or fund the pool first.`}
             </span>
           </div>
         )}

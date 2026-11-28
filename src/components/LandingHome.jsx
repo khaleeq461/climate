@@ -91,8 +91,9 @@ export default function LandingHome({
               receive a soulbound{" "}
               <strong className="text-sky-300">Policy NFT</strong>, and claim
               automated{" "}
-              <strong className="text-[#10B981]">4x emergency relief</strong>{" "}
-              (subject to reserved pool solvency) with a verifiable{" "}
+              <strong className="text-[#10B981]">up to 4x relief</strong>{" "}
+              (2.5x moderate / 4.0x tail, subject to reserved pool liquidity) with
+              a verifiable{" "}
               <strong className="text-emerald-300">Claim Receipt NFT</strong>.
             </p>
 
@@ -201,15 +202,15 @@ export default function LandingHome({
 
               <div className="mt-4 rounded-xl border border-[#10B981]/25 bg-[#10B981]/10 p-3 text-xs text-emerald-200">
                 <div className="font-semibold text-white">
-                  Reserved Solvency Guarantee Model
+                  Reserved Actuarial Solvency Model
                 </div>
                 <div className="mt-1 text-[11px] leading-relaxed text-emerald-100/90">
-                  Every active policy reserves its full 4x payout inside{" "}
+                  Every active policy reserves 100% of its tiered payout
+                  (2.5x–4.0x) inside{" "}
                   <code className="rounded bg-black/30 px-1 font-mono">
                     totalReservedLiability
                   </code>{" "}
-                  on purchase so active claims are backed while free liquidity
-                  remains above zero.
+                  within an 80% single-policy and 90% utilization cap.
                 </div>
               </div>
             </div>
@@ -323,8 +324,9 @@ export default function LandingHome({
               Mint Soulbound Policy NFT
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Purchase coverage in AVAX; AvaShieldV2 reserves 4x liability from
-              free liquidity and mints a non-transferable ERC-721 Policy NFT.
+              Purchase coverage in AVAX; AvaShieldV2 reserves tiered 2.5x–4.0x
+              liability from free liquidity and mints a non-transferable ERC-721
+              Policy NFT.
             </p>
           </div>
 
@@ -352,11 +354,11 @@ export default function LandingHome({
               <Zap className="h-4 w-4 text-[#10B981]" />
             </div>
             <h3 className="mt-3 text-sm font-bold text-white">
-              4x Payout &amp; Claim NFT
+              Automated Payout &amp; Claim NFT
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               The smart contract verifies signature, window, and replay nonce,
-              sends 4x AVAX to the holder, and mints a Claim Receipt NFT.
+              sends 2.5x–4.0x AVAX to the holder, and mints a Claim Receipt NFT.
             </p>
           </div>
         </div>

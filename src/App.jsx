@@ -8,7 +8,12 @@ import {
   CONTRACT_ADDRESS,
   FUJI_NETWORK,
 } from "./contractConfig";
-import { HAZARD_TYPES, PAKISTAN_CITIES } from "./constants/climateData";
+import {
+  ACTUARIAL_LIMITS,
+  HAZARD_TYPES,
+  PAKISTAN_CITIES,
+  getActuarialTerms,
+} from "./constants/climateData";
 import {
   analyzeCityWeather,
   fetchCityForecast,
@@ -72,10 +77,37 @@ function isChainNotAddedError(err) {
   );
 }
 
+const CONTRACT_ERROR_MESSAGES = {
+  NotPolicyOwner: "Only the policy owner wallet can claim this policy payout.",
+  ThresholdBelowActuarialFloor:
+    "Trigger threshold is below the actuarial minimum (35°C for Heat, 30mm for Rain).",
+  MaxSinglePolicyExposureExceeded:
+    "Coverage exceeds the 80% single-policy exposure cap relative to the pool.",
+  MaxPoolUtilizationExceeded:
+    "Pool utilization exceeds the 90% solvency reserve cap. Lower premium or fund the pool.",
+  InsufficientFreeLiquidity:
+    "Insufficient unreserved pool liquidity for this policy payout.",
+  PolicyHasExpired: "This policy has passed its expiration timestamp.",
+  PolicyNotActive: "This policy is no longer active.",
+  AttestationAlreadyUsed:
+    "This oracle attestation digest has already been used.",
+  AttestationExpired: "Oracle attestation has expired (older than 1 hour).",
+  InvalidOracleSignature:
+    "Oracle signature rejected (signer missing ORACLE_ROLE on-chain).",
+  EnforcedPause: "Protocol is emergency-paused by contract governance.",
+  SoulboundCertificateNonTransferable:
+    "Soulbound Policy & Claim NFTs cannot be transferred.",
+};
+
 function parseEthersError(err) {
   if (!err) return "Transaction failed.";
   if (isUserRejection(err)) {
     return "Request rejected in MetaMask.";
+  }
+
+  const revertName = err?.revert?.name || err?.info?.errorName;
+  if (revertName && CONTRACT_ERROR_MESSAGES[revertName]) {
+    return CONTRACT_ERROR_MESSAGES[revertName];
   }
 
   const nestedMessage =
@@ -88,6 +120,12 @@ function parseEthersError(err) {
     err?.shortMessage ||
     err?.message ||
     "";
+
+  for (const [errName, friendlyMsg] of Object.entries(CONTRACT_ERROR_MESSAGES)) {
+    if (String(nestedMessage).includes(errName)) {
+      return friendlyMsg;
+    }
+  }
 
   const lower = String(nestedMessage).toLowerCase();
   if (
@@ -182,7 +220,7 @@ export default function App() {
   const [threshold, setThreshold] = useState(
     String(HAZARD_TYPES[0].defaultThreshold)
   );
-  const [premium, setPremium] = useState("0.02");
+  const [premium, setPremium] = useState("0.01");
   const [durationDays, setDurationDays] = useState(30);
 
   // Live weather state
@@ -419,13 +457,20 @@ export default function App() {
 
           // Query recent Fuji logs within RPC 2048-block cap
           const fromBlock = Math.max(0, latestBlock - 1900);
-          const [fundedLogs, createdLogs, payoutLogs, expiredLogs] =
+          const [fundedLogs, purchasedLogs, observationLogs, payoutLogs, expiredLogs] =
             await Promise.all([
               poolContract
                 .queryFilter(poolContract.filters.PoolFunded(), fromBlock, latestBlock)
                 .catch(() => []),
               poolContract
-                .queryFilter(poolContract.filters.PolicyCreated(), fromBlock, latestBlock)
+                .queryFilter(poolContract.filters.PolicyPurchased(), fromBlock, latestBlock)
+                .catch(() => []),
+              poolContract
+                .queryFilter(
+                  poolContract.filters.OracleObservationRecorded(),
+                  fromBlock,
+                  latestBlock
+                )
                 .catch(() => []),
               poolContract
                 .queryFilter(poolContract.filters.PayoutExecuted(), fromBlock, latestBlock)
@@ -443,12 +488,20 @@ export default function App() {
               txHash: l.transactionHash,
               summary: `+${ethers.formatEther(l.args.amount)} AVAX funded`,
             })),
-            ...createdLogs.map((l) => ({
+            ...purchasedLogs.map((l) => ({
               id: `${l.transactionHash}-${l.index}`,
-              type: "PolicyCreated",
+              type: "PolicyPurchased",
               blockNumber: l.blockNumber,
               txHash: l.transactionHash,
-              summary: `Policy #${Number(l.args.policyId)} · ${l.args.city} (${ethers.formatEther(l.args.payoutAmount)} AVAX cover)`,
+              summary: `Policy #${Number(l.args.policyId)} · ${l.args.city} (${ethers.formatEther(l.args.coverageAmount)} AVAX cover)`,
+            })),
+            ...observationLogs.map((l) => ({
+              id: `${l.transactionHash}-${l.index}`,
+              type: "OracleObservationRecorded",
+              blockNumber: l.blockNumber,
+              txHash: l.transactionHash,
+              isSimulated: Boolean(l.args.isSimulated),
+              summary: `Oracle Verified #${Number(l.args.policyId)} · Reading ${Number(l.args.observedValue)} (${l.args.isSimulated ? "Sim" : "Live"})`,
             })),
             ...payoutLogs.map((l) => ({
               id: `${l.transactionHash}-${l.index}`,
@@ -491,6 +544,7 @@ export default function App() {
                 expiresAt: Number(p.expiresAt),
                 policyNftId: Number(p.policyNftId),
                 claimNftId: Number(p.claimNftId),
+                status: Number(p.status),
                 active: Boolean(p.active),
                 claimed: Boolean(p.claimed),
                 expired: Boolean(p.expired),
@@ -923,12 +977,13 @@ export default function App() {
     e.preventDefault();
     const thresholdNum = Number(threshold);
     const premiumNum = Number(premium);
+    const terms = getActuarialTerms(selectedHazard, thresholdNum, premiumNum);
 
-    if (!Number.isInteger(thresholdNum) || thresholdNum <= 0) {
+    if (!Number.isInteger(thresholdNum) || terms.belowFloor) {
       showToast({
         type: "error",
         title: "Invalid Threshold",
-        message: "Please enter a positive integer trigger threshold.",
+        message: `Enter a whole number ≥ ${terms.minThreshold}${terms.isRain ? " mm" : "°C"} (actuarial floor).`,
       });
       return;
     }
@@ -936,7 +991,12 @@ export default function App() {
     let premiumWei;
     try {
       const normalizedPremium = String(premium).trim();
-      if (!normalizedPremium || Number.isNaN(premiumNum) || premiumNum <= 0) {
+      if (
+        !normalizedPremium ||
+        Number.isNaN(premiumNum) ||
+        premiumNum < ACTUARIAL_LIMITS.minPremiumAvax ||
+        premiumNum > ACTUARIAL_LIMITS.maxPremiumAvax
+      ) {
         throw new Error("invalid");
       }
       premiumWei = ethers.parseEther(normalizedPremium);
@@ -947,7 +1007,7 @@ export default function App() {
       showToast({
         type: "error",
         title: "Invalid Premium",
-        message: "Please enter a valid AVAX premium greater than 0.",
+        message: `Enter a valid AVAX premium between ${ACTUARIAL_LIMITS.minPremiumAvax} and ${ACTUARIAL_LIMITS.maxPremiumAvax} AVAX.`,
       });
       return;
     }
@@ -957,14 +1017,24 @@ export default function App() {
       const durationSec = durationDays * ONE_DAY_SEC;
 
       if (sandboxMode) {
-        const payoutNum = premiumNum * 4;
+        const payoutNum = terms.payoutAvax;
+        const postPool = sandboxPoolBalance + premiumNum;
         const reserved = sandboxPolicies
           .filter((p) => p.active && !p.claimed)
           .reduce((acc, p) => acc + Number(p.payoutAmount), 0);
-        if (sandboxPoolBalance + premiumNum < reserved + payoutNum) {
+        if (postPool < reserved + payoutNum) {
           throw new Error(
-            "Insufficient unreserved sandbox liquidity for 4x coverage."
+            `Insufficient unreserved sandbox liquidity for ${terms.multiplier.toFixed(1)}x coverage.`
           );
+        }
+        if (payoutNum > postPool * ACTUARIAL_LIMITS.maxSinglePolicyRatio) {
+          throw new Error("Exceeds 80% single-policy exposure cap.");
+        }
+        if (
+          reserved + payoutNum >
+          postPool * ACTUARIAL_LIMITS.maxPoolUtilizationRatio
+        ) {
+          throw new Error("Exceeds 90% pool utilization limit.");
         }
         await new Promise((r) => setTimeout(r, 450));
         const newId = sandboxNextId;
@@ -982,6 +1052,7 @@ export default function App() {
           expiresAt: now + durationSec,
           policyNftId: nftId,
           claimNftId: 0,
+          status: 0,
           active: true,
           claimed: false,
           expired: false,
@@ -1009,13 +1080,13 @@ export default function App() {
           ...prev,
         ]);
         appendSandboxEvent({
-          type: "PolicyCreated",
-          summary: `Policy #${newId} · ${selectedCity} (${payoutNum.toFixed(2)} AVAX cover)`,
+          type: "PolicyPurchased",
+          summary: `Policy #${newId} · ${selectedCity} (${payoutNum.toFixed(3)} AVAX cover)`,
         });
         showToast({
           type: "success",
           title: `Policy #${newId} & Policy NFT #${nftId} Created`,
-          message: `4x coverage reserved in Sandbox.`,
+          message: `${terms.multiplier.toFixed(1)}x (${terms.tierLabel}) reserved in Sandbox.`,
           isSandbox: true,
         });
         return;
@@ -1030,7 +1101,7 @@ export default function App() {
       showToast({
         type: "success",
         title: "Policy Purchased & Soulbound NFT Minted!",
-        message: `4x coverage reserved for ${selectedCity} (${selectedHazard}).`,
+        message: `${terms.multiplier.toFixed(1)}x coverage (${terms.payoutAvax.toFixed(3)} AVAX) reserved for ${selectedCity}.`,
         txHash: tx.hash,
       });
     } catch (err) {

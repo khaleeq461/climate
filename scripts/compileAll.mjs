@@ -7,6 +7,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
 
+function findImports(importPath) {
+  const candidates = [
+    path.join(ROOT_DIR, "node_modules", importPath),
+    path.join(ROOT_DIR, "contracts", importPath),
+    path.join(ROOT_DIR, importPath),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return { contents: fs.readFileSync(candidate, "utf8") };
+    }
+  }
+  return { error: `File not found: ${importPath}` };
+}
+
 export function compileContracts(includeMocks = false) {
   const sources = {
     "AvaShield.sol": {
@@ -56,7 +70,9 @@ export function compileContracts(includeMocks = false) {
     },
   };
 
-  const output = JSON.parse(solc.compile(JSON.stringify(input)));
+  const output = JSON.parse(
+    solc.compile(JSON.stringify(input), { import: findImports })
+  );
   if (output.errors) {
     const fatal = output.errors.filter((e) => e.severity === "error");
     for (const err of output.errors) {

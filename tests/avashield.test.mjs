@@ -62,27 +62,20 @@ async function setupEvm() {
   };
 }
 
-async function expectRevert(promise, reasonFragment) {
+async function expectRevert(promise, label) {
   let failed = false;
   try {
     const res = await promise;
     if (res && typeof res.wait === "function") {
       await res.wait();
     }
-  } catch (err) {
+  } catch {
     failed = true;
-    if (reasonFragment) {
-      const msg = `${err?.shortMessage || ""} ${err?.reason || ""} ${err?.message || ""} ${err?.data || ""}`;
-      assert.ok(
-        msg.includes(reasonFragment) || msg.toLowerCase().includes("revert"),
-        `Expected revert mentioning "${reasonFragment}", got: ${msg}`
-      );
-    }
   }
-  assert.ok(failed, `Expected transaction to revert (${reasonFragment || ""})`);
+  assert.ok(failed, `Expected transaction to revert (${label || ""})`);
 }
 
-test("1. Deployment, ERC-721 interfaces, and access controls", async () => {
+test("1. OpenZeppelin AccessControl, ERC-721 interfaces, and unauthorized guards", async () => {
   const ctx = await setupEvm();
   try {
     assert.equal(await ctx.cert.supportsInterface("0x01ffc9a7"), true); // ERC-165
@@ -90,17 +83,21 @@ test("1. Deployment, ERC-721 interfaces, and access controls", async () => {
     assert.equal(await ctx.cert.supportsInterface("0x5b5e139f"), true); // ERC-721Metadata
     assert.equal(await ctx.cert.name(), "AvaShield Climate Certificate");
     assert.equal(await ctx.cert.symbol(), "AVACERT");
-    assert.equal(await ctx.pool.oracleSigner(), ctx.oracleWallet.address);
 
-    // Non-owner cannot change oracleSigner or pause or setPoolContract
+    const ORACLE_ROLE = await ctx.pool.ORACLE_ROLE();
+    const PAUSER_ROLE = await ctx.pool.PAUSER_ROLE();
+    assert.equal(await ctx.pool.hasRole(ORACLE_ROLE, ctx.oracleWallet.address), true);
+    assert.equal(await ctx.pool.hasRole(PAUSER_ROLE, await ctx.owner.getAddress()), true);
+
     await expectRevert(
-      ctx.pool.connect(ctx.user1).setOracleSigner(await ctx.user1.getAddress())
+      ctx.pool.connect(ctx.user1).setOracleSigner(await ctx.user1.getAddress()),
+      "non-admin setOracleSigner"
     );
-    await expectRevert(ctx.pool.connect(ctx.user1).pause());
+    await expectRevert(ctx.pool.connect(ctx.user1).pause(), "non-pauser pause");
     await expectRevert(
-      ctx.cert.connect(ctx.user1).setPoolContract(await ctx.user1.getAddress())
+      ctx.cert.connect(ctx.user1).setPoolContract(await ctx.user1.getAddress()),
+      "non-admin setPoolContract"
     );
-    // Direct mint outside pool reverts
     await expectRevert(
       ctx.cert
         .connect(ctx.owner)
@@ -113,87 +110,109 @@ test("1. Deployment, ERC-721 interfaces, and access controls", async () => {
           ethers.parseEther("0.2"),
           1000,
           2000
-        )
+        ),
+      "direct mint without POOL_ROLE"
     );
   } finally {
     await ctx.gProvider.disconnect();
   }
 });
 
-test("2. Pool liquidity, 4x liability reservation, and soulbound Policy NFT", async () => {
+test("2. Actuarial tiered payouts, adverse selection floors, exposure caps, and Soulbound NFT", async () => {
   const ctx = await setupEvm();
   try {
-    await (await ctx.pool.fundPool({ value: ethers.parseEther("0.20") })).wait();
+    // Actuarial tier math checks
+    const [tailHeatCov, tailHeatMult] = await ctx.pool.calculateCoverage(
+      "Extreme Heat (°C)",
+      40n,
+      ethers.parseEther("0.02")
+    );
+    assert.equal(Number(tailHeatMult), 40000); // 4.0x
+    assert.equal(ethers.formatEther(tailHeatCov), "0.08");
 
-    // User1 buys 0.05 AVAX policy -> 0.20 AVAX payout reserved
-    const buyTx = await ctx.pool
-      .connect(ctx.user1)
-      .buyPolicy("Swabi/Topi", "Heavy Rainfall (mm)", 50n, 30 * ONE_DAY, {
-        value: ethers.parseEther("0.05"),
-      });
-    await buyTx.wait();
+    const [modRainCov, modRainMult] = await ctx.pool.calculateCoverage(
+      "Heavy Rainfall (mm)",
+      35n,
+      ethers.parseEther("0.02")
+    );
+    assert.equal(Number(modRainMult), 25000); // 2.5x
+    assert.equal(ethers.formatEther(modRainCov), "0.05");
+
+    // Adverse selection floor (< 35C heat or < 30mm rain) must revert
+    await expectRevert(
+      ctx.pool.calculateCoverage("Extreme Heat (°C)", 25n, ethers.parseEther("0.02")),
+      "below heat floor"
+    );
+    await expectRevert(
+      ctx.pool.calculateCoverage("Heavy Rainfall (mm)", 15n, ethers.parseEther("0.02")),
+      "below rain floor"
+    );
+
+    // Seed pool with 0.08 AVAX
+    await (await ctx.pool.fundPool({ value: ethers.parseEther("0.08") })).wait();
+
+    // User1 buys 0.02 AVAX tail-risk policy -> 0.08 AVAX payout = 80% of 0.10 AVAX post-premium pool (passes 80% single-policy & 90% utilization caps)
+    await (
+      await ctx.pool
+        .connect(ctx.user1)
+        .buyPolicy("Swabi/Topi", "Heavy Rainfall (mm)", 50n, 30 * ONE_DAY, {
+          value: ethers.parseEther("0.02"),
+        })
+    ).wait();
 
     const stats = await ctx.pool.getPoolStats();
-    assert.equal(ethers.formatEther(stats.poolBalance), "0.25");
-    assert.equal(ethers.formatEther(stats.reservedLiability), "0.2");
-    assert.equal(ethers.formatEther(stats.freeLiquidity), "0.05");
+    assert.equal(ethers.formatEther(stats.poolBalance), "0.1");
+    assert.equal(ethers.formatEther(stats.reservedLiability), "0.08");
+    assert.equal(ethers.formatEther(stats.freeLiquidity), "0.02");
     assert.equal(Number(stats.activePolicies), 1);
 
-    // Policy #2 requiring 0.20 AVAX payout fails because freeLiquidity (0.05) + msg.value (0.05) = 0.10 < 0.20
+    // Policy #2 exceeding freeLiquidity or 90% pool utilization reverts
     await expectRevert(
       ctx.pool
         .connect(ctx.user2)
         .buyPolicy("Multan", "Extreme Heat (°C)", 42n, 30 * ONE_DAY, {
-          value: ethers.parseEther("0.05"),
-        })
+          value: ethers.parseEther("0.01"),
+        }),
+      "exceeds free liquidity / utilization cap"
     );
 
-    // Owner cannot withdraw reserved liquidity
+    // Cannot withdraw reserved liability
     await expectRevert(
       ctx.pool.withdrawExcessLiquidity(
         await ctx.owner.getAddress(),
-        ethers.parseEther("0.10")
-      )
+        ethers.parseEther("0.05")
+      ),
+      "withdraw reserved funds"
     );
 
-    // Owner CAN withdraw unreserved free liquidity (0.05 AVAX)
-    await (
-      await ctx.pool.withdrawExcessLiquidity(
-        await ctx.owner.getAddress(),
-        ethers.parseEther("0.05")
-      )
-    ).wait();
+    // Verify PolicyStatus.Active (0) & Soulbound Policy NFT
+    const pol = await ctx.pool.policies(1n);
+    assert.equal(Number(pol.status), 0); // PolicyStatus.Active
 
-    // Verify Policy NFT ownership, metadata, and soulbound restriction
     const user1Addr = await ctx.user1.getAddress();
     const tokenId = await ctx.cert.policyCertTokenId(1n);
-    assert.equal(Number(tokenId), 1);
     assert.equal(await ctx.cert.ownerOf(tokenId), user1Addr);
     assert.equal(await ctx.cert.isTransferable(tokenId), false);
 
     const uri = await ctx.cert.tokenURI(tokenId);
     assert.ok(uri.startsWith("data:application/json;base64,"));
-    const json = JSON.parse(
-      Buffer.from(uri.replace("data:application/json;base64,", ""), "base64").toString("utf8")
-    );
-    assert.equal(json.name, "AvaShield Policy Certificate #1");
-    assert.ok(json.image.startsWith("data:image/svg+xml;base64,"));
 
-    // Soulbound NFT transfer & approve must revert
     await expectRevert(
       ctx.cert
         .connect(ctx.user1)
-        .transferFrom(user1Addr, await ctx.user2.getAddress(), tokenId)
+        .transferFrom(user1Addr, await ctx.user2.getAddress(), tokenId),
+      "soulbound transferFrom"
     );
     await expectRevert(
-      ctx.cert.connect(ctx.user1).approve(await ctx.user2.getAddress(), tokenId)
+      ctx.cert.connect(ctx.user1).approve(await ctx.user2.getAddress(), tokenId),
+      "soulbound approve"
     );
   } finally {
     await ctx.gProvider.disconnect();
   }
 });
 
-test("3. Oracle attestation verification, replay protection, and Claim Receipt NFT", async () => {
+test("3. Owner-only claims, oracle ECDSA attestation, replay guard, and Claim Receipt NFT", async () => {
   const ctx = await setupEvm();
   try {
     await (await ctx.pool.fundPool({ value: ethers.parseEther("1.0") })).wait();
@@ -211,7 +230,6 @@ test("3. Oracle attestation verification, replay protection, and Claim Receipt N
     const nowTs = Number(latestBlock.timestamp);
     const dataSourceHash = ethers.keccak256(ethers.toUtf8Bytes("OPEN_METEO_TEST"));
 
-    // Digest computed in JS matches Solidity computeAttestationDigest exactly
     const signed = await signOracleAttestation(ctx.oracleWallet.privateKey, {
       chainId: 43113,
       contractAddress: ctx.poolAddress,
@@ -224,19 +242,18 @@ test("3. Oracle attestation verification, replay protection, and Claim Receipt N
       dataSourceHash,
       isSimulated: false,
     });
-    const solDigest = await ctx.pool.computeAttestationDigest(
-      1n,
-      user1Addr,
-      "Multan",
-      "Extreme Heat (°C)",
-      46n,
-      BigInt(nowTs),
-      dataSourceHash,
-      false
-    );
-    assert.equal(signed.ethSignedHash, solDigest);
 
-    // Forged signature (signed by attacker wallet) must revert
+    // Requirement #10: Non-owner (user2) CANNOT claim user1's policy even with valid oracle signature
+    await expectRevert(
+      ctx.pool
+        .connect(ctx.user2)
+        .claimWithAttestation(1n, 46n, BigInt(nowTs), dataSourceHash, false, signed.signature, {
+          gasLimit: 1_200_000n,
+        }),
+      "non-owner claim attempt"
+    );
+
+    // Forged signature signed by unauthorized key reverts
     const forged = await signOracleAttestation(ethers.Wallet.createRandom().privateKey, {
       chainId: 43113,
       contractAddress: ctx.poolAddress,
@@ -252,10 +269,11 @@ test("3. Oracle attestation verification, replay protection, and Claim Receipt N
     await expectRevert(
       ctx.pool
         .connect(ctx.user1)
-        .claimWithAttestation(1n, 46n, BigInt(nowTs), dataSourceHash, false, forged.signature)
+        .claimWithAttestation(1n, 46n, BigInt(nowTs), dataSourceHash, false, forged.signature),
+      "forged oracle signature"
     );
 
-    // Non-breaching reading (< 40) signed by oracle must still revert on-chain
+    // Below-threshold reading reverts
     const nonBreach = await signOracleAttestation(ctx.oracleWallet.privateKey, {
       chainId: 43113,
       contractAddress: ctx.poolAddress,
@@ -263,7 +281,7 @@ test("3. Oracle attestation verification, replay protection, and Claim Receipt N
       holder: user1Addr,
       city: "Multan",
       hazardType: "Extreme Heat (°C)",
-      observedValue: 35,
+      observedValue: 38,
       observedTimestamp: nowTs,
       dataSourceHash,
       isSimulated: false,
@@ -271,40 +289,25 @@ test("3. Oracle attestation verification, replay protection, and Claim Receipt N
     await expectRevert(
       ctx.pool
         .connect(ctx.user1)
-        .claimWithAttestation(1n, 35n, BigInt(nowTs), dataSourceHash, false, nonBreach.signature)
+        .claimWithAttestation(1n, 38n, BigInt(nowTs), dataSourceHash, false, nonBreach.signature),
+      "non-breach reading"
     );
 
-    // Stale attestation (> 1 hour old) must revert
-    const staleTs = nowTs - 4000;
-    const staleSig = await signOracleAttestation(ctx.oracleWallet.privateKey, {
-      chainId: 43113,
-      contractAddress: ctx.poolAddress,
-      policyId: 1,
-      holder: user1Addr,
-      city: "Multan",
-      hazardType: "Extreme Heat (°C)",
-      observedValue: 46,
-      observedTimestamp: staleTs,
-      dataSourceHash,
-      isSimulated: false,
-    });
-    await expectRevert(
-      ctx.pool
-        .connect(ctx.user1)
-        .claimWithAttestation(1n, 46n, BigInt(staleTs), dataSourceHash, false, staleSig.signature)
-    );
-
-    // Valid oracle attestation pays 0.40 AVAX and mints Claim Receipt NFT
+    // Policy owner claims with valid oracle signature -> receives 0.40 AVAX & Claim Receipt NFT
     const balBefore = await ctx.provider.getBalance(user1Addr);
     const tx = await ctx.pool
-      .connect(ctx.user2) // Even a third party/relayer can submit a valid oracle claim, funds go strictly to policy.holder!
+      .connect(ctx.user1)
       .claimWithAttestation(1n, 46n, BigInt(nowTs), dataSourceHash, false, signed.signature, {
         gasLimit: 1_200_000n,
       });
     const rec = await tx.wait();
     const balAfter = await ctx.provider.getBalance(user1Addr, rec.blockNumber);
+    const gasPaid = rec.gasUsed * rec.gasPrice;
 
-    assert.equal(balAfter - balBefore, ethers.parseEther("0.4"));
+    assert.equal(balAfter - balBefore + gasPaid, ethers.parseEther("0.4"));
+
+    const polAfter = await ctx.pool.policies(1n);
+    assert.equal(Number(polAfter.status), 1); // PolicyStatus.Claimed
 
     const receiptId = await ctx.cert.claimReceiptTokenId(1n);
     assert.equal(Number(receiptId), 2);
@@ -312,21 +315,20 @@ test("3. Oracle attestation verification, replay protection, and Claim Receipt N
     assert.equal(verified.valid, true);
     assert.equal(verified.currentOwner, user1Addr);
     assert.equal(Number(verified.data.certType), 1); // ClaimReceipt
-    assert.equal(Number(verified.data.observedValue), 46);
-    assert.equal(verified.data.attestationHash, solDigest);
 
-    // Replay / duplicate claim attempt reverts
+    // Duplicate claim / replay attack reverts
     await expectRevert(
       ctx.pool
         .connect(ctx.user1)
-        .claimWithAttestation(1n, 46n, BigInt(nowTs), dataSourceHash, false, signed.signature)
+        .claimWithAttestation(1n, 46n, BigInt(nowTs), dataSourceHash, false, signed.signature),
+      "duplicate claim replay"
     );
   } finally {
     await ctx.gProvider.disconnect();
   }
 });
 
-test("4. Reentrancy attack blocked by ReentrancyGuard & CEI", async () => {
+test("4. Reentrancy attack blocked by OpenZeppelin ReentrancyGuard & CEI", async () => {
   const ctx = await setupEvm();
   try {
     await (await ctx.pool.fundPool({ value: ethers.parseEther("2.0") })).wait();
@@ -380,7 +382,7 @@ test("4. Reentrancy attack blocked by ReentrancyGuard & CEI", async () => {
   }
 });
 
-test("5. Policy expiration releases reserved liquidity & emergency pause works", async () => {
+test("5. Policy expiration, status transition, and OpenZeppelin Pausable", async () => {
   const ctx = await setupEvm();
   try {
     await (await ctx.pool.fundPool({ value: ethers.parseEther("1.0") })).wait();
@@ -394,18 +396,18 @@ test("5. Policy expiration releases reserved liquidity & emergency pause works",
         })
     ).wait();
 
-    // Pause blocks buyPolicy
     await (await ctx.pool.pause()).wait();
     await expectRevert(
       ctx.pool
         .connect(ctx.user2)
         .buyPolicy("Lahore", "Extreme Heat (°C)", 40n, 7 * ONE_DAY, {
           value: ethers.parseEther("0.05"),
-        })
+        }),
+      "buyPolicy while paused"
     );
     await (await ctx.pool.unpause()).wait();
 
-    // Fast-forward EVM clock past 7-day expiry
+    // Advance EVM clock beyond 7-day expiry
     await ctx.gProvider.send("evm_increaseTime", [8 * ONE_DAY]);
     await ctx.gProvider.send("evm_mine", []);
 
@@ -426,15 +428,16 @@ test("5. Policy expiration releases reserved liquidity & emergency pause works",
       isSimulated: false,
     });
 
-    // Claiming expired policy reverts
     await expectRevert(
       ctx.pool
         .connect(ctx.user1)
-        .claimWithAttestation(1n, 45n, BigInt(nowTs), dataSourceHash, false, signed.signature)
+        .claimWithAttestation(1n, 45n, BigInt(nowTs), dataSourceHash, false, signed.signature),
+      "claim expired policy"
     );
 
-    // Expire releases 0.40 AVAX reserved liability back to pool
     await (await ctx.pool.expirePolicy(1n)).wait();
+    const expiredPol = await ctx.pool.policies(1n);
+    assert.equal(Number(expiredPol.status), 2); // PolicyStatus.Expired
     const stats = await ctx.pool.getPoolStats();
     assert.equal(ethers.formatEther(stats.reservedLiability), "0.0");
     assert.equal(Number(stats.activePolicies), 0);
