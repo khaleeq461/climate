@@ -1,4 +1,4 @@
-import { CheckCircle2, AlertCircle, ExternalLink, X } from "lucide-react";
+import { CheckCircle2, AlertCircle, ExternalLink, X, FlaskConical } from "lucide-react";
 
 export default function ToastNotification({ toast, onDismiss }) {
   if (!toast) return null;
@@ -35,6 +35,12 @@ export default function ToastNotification({ toast, onDismiss }) {
               <span>View on Snowtrace ↗</span>
               <ExternalLink className="h-3 w-3" />
             </a>
+          )}
+          {toast.isSandbox && !toast.txHash && (
+            <div className="mt-2 inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200">
+              <FlaskConical className="h-3 w-3" />
+              <span>Executed in Interactive Demo Sandbox</span>
+            </div>
           )}
         </div>
 

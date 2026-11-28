@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ethers } from "ethers";
-import { Info } from "lucide-react";
+import { Info, FlaskConical } from "lucide-react";
 import {
   CONTRACT_ABI,
   CONTRACT_ADDRESS,
@@ -17,20 +17,29 @@ import Footer from "./components/Footer";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const FUJI_CHAIN_ID_NUM = 43113;
 const FUJI_NETWORK_CONFIG = ethers.Network.from(FUJI_CHAIN_ID_NUM);
+const FUJI_READ_RPCS = [
+  ...FUJI_NETWORK.rpcUrls,
+  "https://avalanche-fuji-c-chain-rpc.publicnode.com",
+];
 
-let cachedReadProvider = null;
-function getFujiReadProvider() {
-  if (!cachedReadProvider) {
-    cachedReadProvider = new ethers.JsonRpcProvider(
-      FUJI_NETWORK.rpcUrls[0],
-      FUJI_NETWORK_CONFIG,
-      {
-        staticNetwork: FUJI_NETWORK_CONFIG,
-        batchMaxCount: 1,
-      }
-    );
+function createReadProvider(rpcUrl) {
+  return new ethers.JsonRpcProvider(rpcUrl, FUJI_NETWORK_CONFIG, {
+    staticNetwork: FUJI_NETWORK_CONFIG,
+    batchMaxCount: 1,
+  });
+}
+
+async function queryFujiWithFallback(fn) {
+  let lastErr;
+  for (const rpcUrl of FUJI_READ_RPCS) {
+    try {
+      const provider = createReadProvider(rpcUrl);
+      return await fn(provider);
+    } catch (err) {
+      lastErr = err;
+    }
   }
-  return cachedReadProvider;
+  throw lastErr || new Error("Unable to reach Avalanche Fuji RPC.");
 }
 
 function isUserRejection(err) {
@@ -65,12 +74,31 @@ function parseEthersError(err) {
   );
 }
 
+function formatClockTime() {
+  return new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 export default function App() {
+  const isContractConfigured =
+    Boolean(CONTRACT_ADDRESS) &&
+    CONTRACT_ADDRESS.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
+
   const [account, setAccount] = useState("");
   const [chainId, setChainId] = useState("");
   const [poolBalance, setPoolBalance] = useState("0");
   const [totalActivePolicies, setTotalActivePolicies] = useState(0);
   const [policies, setPolicies] = useState([]);
+
+  // Interactive Judge Demo Sandbox state (for pre-deployment rehearsal)
+  const [sandboxMode, setSandboxMode] = useState(false);
+  const [sandboxPoolBalance, setSandboxPoolBalance] = useState(0.8);
+  const [sandboxPolicies, setSandboxPolicies] = useState([]);
+  const [sandboxNextId, setSandboxNextId] = useState(1);
+  const [activityLog, setActivityLog] = useState([]);
 
   // Buy form state
   const [selectedCity, setSelectedCity] = useState(PAKISTAN_CITIES[0].name);
@@ -92,12 +120,19 @@ export default function App() {
   const [triggeringPolicyId, setTriggeringPolicyId] = useState(null);
   const [toast, setToast] = useState(null);
 
-  const isContractConfigured =
-    CONTRACT_ADDRESS &&
-    CONTRACT_ADDRESS.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
-
   const showToast = useCallback((nextToast) => {
     setToast(nextToast);
+  }, []);
+
+  const appendActivity = useCallback((entry) => {
+    setActivityLog((prev) => [
+      {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
+        time: formatClockTime(),
+        ...entry,
+      },
+      ...prev.slice(0, 7),
+    ]);
   }, []);
 
   useEffect(() => {
@@ -181,41 +216,42 @@ export default function App() {
       }
 
       try {
-        const readProvider = getFujiReadProvider();
-        const contract = new ethers.Contract(
-          CONTRACT_ADDRESS,
-          CONTRACT_ABI,
-          readProvider
-        );
+        await queryFujiWithFallback(async (readProvider) => {
+          const contract = new ethers.Contract(
+            CONTRACT_ADDRESS,
+            CONTRACT_ABI,
+            readProvider
+          );
 
-        const [balanceWei, activeCount] = await Promise.all([
-          contract.getPoolBalance(),
-          contract.totalActivePolicies(),
-        ]);
+          const [balanceWei, activeCount] = await Promise.all([
+            contract.getPoolBalance(),
+            contract.totalActivePolicies(),
+          ]);
 
-        setPoolBalance(ethers.formatEther(balanceWei));
-        setTotalActivePolicies(Number(activeCount));
+          setPoolBalance(ethers.formatEther(balanceWei));
+          setTotalActivePolicies(Number(activeCount));
 
-        const targetUser = userAddress || account;
-        if (targetUser) {
-          const rawPolicies = await contract.getUserPolicies(targetUser);
-          const formatted = rawPolicies
-            .map((p) => ({
-              id: Number(p.id),
-              holder: String(p.holder),
-              city: String(p.city),
-              hazardType: String(p.hazardType),
-              threshold: Number(p.threshold),
-              premium: ethers.formatEther(p.premium),
-              payoutAmount: ethers.formatEther(p.payoutAmount),
-              active: Boolean(p.active),
-              claimed: Boolean(p.claimed),
-            }))
-            .sort((a, b) => b.id - a.id);
-          setPolicies(formatted);
-        } else {
-          setPolicies([]);
-        }
+          const targetUser = userAddress || account;
+          if (targetUser) {
+            const rawPolicies = await contract.getUserPolicies(targetUser);
+            const formatted = rawPolicies
+              .map((p) => ({
+                id: Number(p.id),
+                holder: String(p.holder),
+                city: String(p.city),
+                hazardType: String(p.hazardType),
+                threshold: Number(p.threshold),
+                premium: ethers.formatEther(p.premium),
+                payoutAmount: ethers.formatEther(p.payoutAmount),
+                active: Boolean(p.active),
+                claimed: Boolean(p.claimed),
+              }))
+              .sort((a, b) => b.id - a.id);
+            setPolicies(formatted);
+          } else {
+            setPolicies([]);
+          }
+        });
       } catch (err) {
         console.error("Contract refresh failed:", err);
       }
@@ -265,7 +301,7 @@ export default function App() {
       showToast({
         type: "success",
         title: "Switched to Avalanche Fuji",
-        message: "MetaMask is now connected to Avalanche Fuji C-Chain.",
+        message: "Wallet is now connected to Avalanche Fuji C-Chain.",
       });
     } catch (err) {
       showToast({
@@ -280,9 +316,9 @@ export default function App() {
     if (!window.ethereum) {
       showToast({
         type: "error",
-        title: "MetaMask Not Detected",
+        title: "Wallet Extension Not Detected",
         message:
-          "Please install MetaMask to connect to Avalanche Fuji Testnet.",
+          "Please install Core Wallet or MetaMask to connect to Avalanche Fuji Testnet.",
       });
       return;
     }
@@ -307,7 +343,7 @@ export default function App() {
     }
   }, [refreshContractData, showToast, switchToFuji]);
 
-  // Initial weather + contract load + MetaMask listeners
+  // Initial weather + contract load
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
@@ -321,6 +357,7 @@ export default function App() {
     };
   }, [fetchAllWeather, refreshContractData]);
 
+  // MetaMask / Core Wallet listeners
   useEffect(() => {
     if (!window.ethereum) return undefined;
 
@@ -365,11 +402,11 @@ export default function App() {
   const getWriteContract = async () => {
     if (!isContractConfigured) {
       throw new Error(
-        "CONTRACT_ADDRESS is still the placeholder. Deploy contracts/AvaShield.sol to Avalanche Fuji and set CONTRACT_ADDRESS in src/contractConfig.js."
+        "CONTRACT_ADDRESS is still the placeholder. Deploy contracts/AvaShield.sol to Avalanche Fuji or toggle Demo Sandbox to preview."
       );
     }
     if (!window.ethereum) {
-      throw new Error("MetaMask is not installed.");
+      throw new Error("Core Wallet / MetaMask is not installed.");
     }
     let activeAccount = account;
     if (!activeAccount) {
@@ -388,15 +425,53 @@ export default function App() {
     return new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
   };
 
+  const handleToggleSandbox = () => {
+    setSandboxMode((prev) => {
+      const next = !prev;
+      showToast({
+        type: "success",
+        title: next
+          ? "Interactive Demo Sandbox Enabled"
+          : "Live Avalanche Fuji Mode Restored",
+        message: next
+          ? "You can now test Pool Funding, Policy Creation, and Parametric Payouts locally."
+          : "Transactions will route directly to your Avalanche Fuji smart contract.",
+        isSandbox: next,
+      });
+      return next;
+    });
+  };
+
   const handleFundPool = async () => {
     setIsFunding(true);
     try {
+      if (sandboxMode) {
+        await new Promise((r) => setTimeout(r, 450));
+        setSandboxPoolBalance((prev) => Number((prev + 0.2).toFixed(4)));
+        appendActivity({
+          type: "PoolFunded",
+          summary: "+0.200 AVAX added to Risk Pool",
+        });
+        showToast({
+          type: "success",
+          title: "Risk Pool Funded (+0.2 AVAX)",
+          message: "Sandbox liquidity increased for live pitch demonstration.",
+          isSandbox: true,
+        });
+        return;
+      }
+
       const contract = await getWriteContract();
       const tx = await contract.fundPool({
         value: ethers.parseEther("0.2"),
       });
       await tx.wait();
       await refreshContractData();
+      appendActivity({
+        type: "PoolFunded",
+        summary: "+0.200 AVAX deposited to Risk Pool",
+        txHash: tx.hash,
+      });
       showToast({
         type: "success",
         title: "Risk Pool Funded (+0.2 AVAX)",
@@ -417,6 +492,13 @@ export default function App() {
   const handleSelectHazard = (hazard) => {
     setSelectedHazard(hazard.label);
     setThreshold(String(hazard.defaultThreshold));
+  };
+
+  const handleApplyPreset = (preset) => {
+    setSelectedCity(preset.city);
+    setSelectedHazard(preset.hazardLabel);
+    setThreshold(String(preset.threshold));
+    setPremium(preset.premium);
   };
 
   const handlePurchasePolicy = async (e) => {
@@ -454,6 +536,42 @@ export default function App() {
 
     setIsBuying(true);
     try {
+      if (sandboxMode) {
+        const payoutNum = premiumNum * 4;
+        if (sandboxPoolBalance + premiumNum < payoutNum) {
+          throw new Error(
+            "Insufficient risk pool liquidity for 4x coverage. Fund the pool first."
+          );
+        }
+        await new Promise((r) => setTimeout(r, 550));
+        const newId = sandboxNextId;
+        const createdPolicy = {
+          id: newId,
+          holder: account || "0xSandbox...Demo",
+          city: selectedCity,
+          hazardType: selectedHazard,
+          threshold: thresholdNum,
+          premium: premiumNum.toString(),
+          payoutAmount: payoutNum.toString(),
+          active: true,
+          claimed: false,
+        };
+        setSandboxNextId((n) => n + 1);
+        setSandboxPoolBalance((p) => Number((p + premiumNum).toFixed(4)));
+        setSandboxPolicies((prev) => [createdPolicy, ...prev]);
+        appendActivity({
+          type: "PolicyCreated",
+          summary: `Policy #${newId} · ${selectedCity} (${payoutNum.toFixed(2)} AVAX cover)`,
+        });
+        showToast({
+          type: "success",
+          title: `Policy #${newId} Purchased!`,
+          message: `4x coverage active for ${selectedCity} (${selectedHazard}).`,
+          isSandbox: true,
+        });
+        return;
+      }
+
       const contract = await getWriteContract();
       const tx = await contract.buyPolicy(
         selectedCity,
@@ -463,6 +581,11 @@ export default function App() {
       );
       await tx.wait();
       await refreshContractData();
+      appendActivity({
+        type: "PolicyCreated",
+        summary: `${selectedCity} · ${selectedHazard} (≥ ${thresholdNum})`,
+        txHash: tx.hash,
+      });
       showToast({
         type: "success",
         title: "Policy Purchased!",
@@ -480,17 +603,53 @@ export default function App() {
     }
   };
 
-  const handleTriggerPayout = async (policy) => {
+  const handleTriggerPayout = async (policy, customObservedValue) => {
     setTriggeringPolicyId(policy.id);
     try {
+      const observedValue =
+        customObservedValue ?? Number(policy.threshold) + 10;
+
+      if (sandboxMode) {
+        await new Promise((r) => setTimeout(r, 550));
+        const payoutNum = Number(policy.payoutAmount);
+        if (sandboxPoolBalance < payoutNum) {
+          throw new Error("Insufficient sandbox risk pool balance.");
+        }
+        setSandboxPoolBalance((p) =>
+          Math.max(0, Number((p - payoutNum).toFixed(4)))
+        );
+        setSandboxPolicies((prev) =>
+          prev.map((item) =>
+            item.id === policy.id
+              ? { ...item, active: false, claimed: true }
+              : item
+          )
+        );
+        appendActivity({
+          type: "PayoutExecuted",
+          summary: `Policy #${policy.id} settled (${payoutNum.toFixed(3)} AVAX @ ${observedValue})`,
+        });
+        showToast({
+          type: "success",
+          title: `Payout Executed for Policy #${policy.id}`,
+          message: `${payoutNum.toFixed(3)} AVAX settled in Demo Sandbox.`,
+          isSandbox: true,
+        });
+        return;
+      }
+
       const contract = await getWriteContract();
-      const simulatedValue = Number(policy.threshold) + 10;
       const tx = await contract.triggerPayout(
         BigInt(policy.id),
-        BigInt(simulatedValue)
+        BigInt(observedValue)
       );
       await tx.wait();
       await refreshContractData();
+      appendActivity({
+        type: "PayoutExecuted",
+        summary: `Policy #${policy.id} · ${Number(policy.payoutAmount).toFixed(3)} AVAX paid`,
+        txHash: tx.hash,
+      });
       showToast({
         type: "success",
         title: `Payout Executed for Policy #${policy.id}`,
@@ -508,40 +667,83 @@ export default function App() {
     }
   };
 
+  const effectivePoolBalance = sandboxMode
+    ? String(sandboxPoolBalance)
+    : poolBalance;
+  const effectivePolicies = sandboxMode ? sandboxPolicies : policies;
+  const effectiveActiveCount = sandboxMode
+    ? sandboxPolicies.filter((p) => p.active && !p.claimed).length
+    : totalActivePolicies;
+
   return (
-    <div className="relative min-h-screen overflow-x-hidden bg-[#0B0F19] text-slate-100">
+    <div className="bg-cyber-grid relative min-h-screen overflow-x-hidden bg-[#0B0F19] text-slate-100">
       {/* Subtle Ambient Glows */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 -left-32 h-96 w-96 rounded-full bg-[#E84142]/12 blur-[120px]" />
-        <div className="absolute top-1/3 -right-32 h-96 w-96 rounded-full bg-[#10B981]/10 blur-[130px]" />
+        <div className="absolute -top-40 -left-32 h-[440px] w-[440px] rounded-full bg-[#E84142]/14 blur-[130px]" />
+        <div className="absolute top-1/3 -right-32 h-[420px] w-[420px] rounded-full bg-[#10B981]/12 blur-[140px]" />
       </div>
 
       <div className="relative z-10 flex min-h-screen flex-col">
         <Navbar
           account={account}
           chainId={chainId}
-          poolBalance={poolBalance}
+          poolBalance={effectivePoolBalance}
           isConnecting={isConnecting}
+          sandboxMode={sandboxMode}
+          isContractConfigured={isContractConfigured}
+          onToggleSandbox={handleToggleSandbox}
           onConnectWallet={connectWallet}
           onSwitchNetwork={handleSwitchNetwork}
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-          {!isContractConfigured && (
-            <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <div>
-                <span className="font-semibold">Contract Deployment Required:</span>{" "}
-                Deploy <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">contracts/AvaShield.sol</code> to Avalanche Fuji Testnet and replace{" "}
-                <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">CONTRACT_ADDRESS</code> in{" "}
-                <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">src/contractConfig.js</code> to enable on-chain transactions.
+          {!isContractConfigured && !sandboxMode && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              <div className="flex items-start gap-2.5">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div>
+                  <span className="font-semibold">Awaiting Fuji Deployment:</span>{" "}
+                  Fund deployer wallet and run{" "}
+                  <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">
+                    node scripts/deploy.mjs
+                  </code>{" "}
+                  for live transactions—or try the full UX right now in Demo Sandbox.
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={handleToggleSandbox}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 font-semibold text-violet-100 transition hover:bg-violet-500/30"
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                <span>Launch Judge Demo Sandbox</span>
+              </button>
+            </div>
+          )}
+
+          {sandboxMode && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-400/35 bg-violet-500/10 px-4 py-3 text-xs text-violet-200">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="h-4 w-4 shrink-0 text-violet-300" />
+                <span>
+                  <strong>Interactive Judge Demo Sandbox Active:</strong> Live
+                  Open-Meteo weather telemetry is real; contract actions simulate
+                  Avalanche Fuji settlement locally without spending AVAX.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleSandbox}
+                className="cursor-pointer rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 font-medium text-white hover:bg-black/50"
+              >
+                Exit Sandbox
+              </button>
             </div>
           )}
 
           <HeroStats
-            poolBalance={poolBalance}
-            activePoliciesCount={totalActivePolicies}
+            poolBalance={effectivePoolBalance}
+            activePoliciesCount={effectiveActiveCount}
             isFunding={isFunding}
             onFundPool={handleFundPool}
           />
@@ -557,9 +759,12 @@ export default function App() {
                 onChangeThreshold={setThreshold}
                 premium={premium}
                 onChangePremium={setPremium}
+                poolBalance={effectivePoolBalance}
                 weatherByCity={weatherByCity}
                 weatherLoading={weatherLoading}
                 isBuying={isBuying}
+                sandboxMode={sandboxMode}
+                onApplyPreset={handleApplyPreset}
                 onPurchasePolicy={handlePurchasePolicy}
               />
             </div>
@@ -567,11 +772,15 @@ export default function App() {
             <div className="lg:col-span-7">
               <PoliciesPanel
                 account={account}
-                policies={policies}
+                sandboxMode={sandboxMode}
+                selectedCity={selectedCity}
+                onSelectCity={setSelectedCity}
+                policies={effectivePolicies}
                 weatherByCity={weatherByCity}
                 weatherLoading={weatherLoading}
                 weatherError={weatherError}
                 triggeringPolicyId={triggeringPolicyId}
+                activityLog={activityLog}
                 onRefreshWeather={fetchAllWeather}
                 onTriggerPayout={handleTriggerPayout}
               />

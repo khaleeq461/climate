@@ -1,10 +1,19 @@
-import { Shield, Wallet, Radio, AlertTriangle } from "lucide-react";
+import {
+  Shield,
+  Wallet,
+  Radio,
+  AlertTriangle,
+  FlaskConical,
+} from "lucide-react";
 
 export default function Navbar({
   account,
   chainId,
   poolBalance,
   isConnecting,
+  sandboxMode,
+  isContractConfigured,
+  onToggleSandbox,
   onConnectWallet,
   onSwitchNetwork,
 }) {
@@ -14,19 +23,19 @@ export default function Navbar({
     addr ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : "";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0F19]/80 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0F19]/85 backdrop-blur-xl">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
         {/* Brand Logo */}
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#E84142] to-[#b91c1c] shadow-lg shadow-[#E84142]/25">
+          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#E84142] to-[#991b1b] shadow-lg shadow-[#E84142]/30 ring-1 ring-white/20">
             <Shield className="h-5 w-5 text-white" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-lg font-bold tracking-tight text-white">
+              <span className="text-lg font-extrabold tracking-tight text-white">
                 AvaShield
               </span>
-              <span className="rounded-full border border-[#E84142]/30 bg-[#E84142]/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#E84142]">
+              <span className="rounded-full border border-[#E84142]/35 bg-[#E84142]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#ff7677]">
                 Pakistan
               </span>
             </div>
@@ -37,9 +46,28 @@ export default function Navbar({
         </div>
 
         {/* Right Controls */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Sandbox Mode Toggle (useful before contract deployment or offline pitch) */}
+          <button
+            type="button"
+            onClick={onToggleSandbox}
+            title={
+              isContractConfigured
+                ? "Switch between Live Avalanche Fuji contract and Interactive Judge Demo Sandbox"
+                : "Toggle Interactive Judge Demo Sandbox while contract awaits Fuji deployment"
+            }
+            className={`flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              sandboxMode
+                ? "border-violet-400/45 bg-violet-500/20 text-violet-200 shadow-sm shadow-violet-500/15"
+                : "border-white/10 bg-slate-900/70 text-slate-300 hover:border-white/25"
+            }`}
+          >
+            <FlaskConical className="h-3.5 w-3.5 text-violet-300" />
+            <span>{sandboxMode ? "Demo Sandbox: ON" : "Demo Sandbox"}</span>
+          </button>
+
           {/* Live Risk Pool Pill */}
-          <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-slate-900/70 px-3.5 py-2 sm:flex">
+          <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-slate-900/75 px-3.5 py-2 sm:flex">
             <span className="h-2 w-2 rounded-full bg-[#10B981] shadow-[0_0_8px_#10B981]" />
             <span className="text-xs text-slate-400">Risk Pool:</span>
             <span className="font-mono text-xs font-semibold text-white">
@@ -58,7 +86,7 @@ export default function Navbar({
             }
             className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               !account || isFuji
-                ? "border-white/10 bg-slate-900/70 text-slate-200"
+                ? "border-white/10 bg-slate-900/75 text-slate-200"
                 : "cursor-pointer border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
             }`}
           >
@@ -80,7 +108,7 @@ export default function Navbar({
             type="button"
             onClick={onConnectWallet}
             disabled={isConnecting}
-            className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#d62f30] px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-[#E84142]/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-[#E84142]/25 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Wallet className="h-4 w-4" />
             {isConnecting ? (

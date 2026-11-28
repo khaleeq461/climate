@@ -5,8 +5,16 @@ import {
   ShieldPlus,
   Loader2,
   Sparkles,
+  Zap,
+  AlertTriangle,
 } from "lucide-react";
-import { PAKISTAN_CITIES, HAZARD_TYPES } from "../constants/climateData";
+import {
+  PAKISTAN_CITIES,
+  HAZARD_TYPES,
+  PROTECTION_PRESETS,
+} from "../constants/climateData";
+
+const PREMIUM_PRESETS = ["0.02", "0.05", "0.10"];
 
 export default function BuyPolicyForm({
   selectedCity,
@@ -17,9 +25,12 @@ export default function BuyPolicyForm({
   onChangeThreshold,
   premium,
   onChangePremium,
+  poolBalance,
   weatherByCity,
   weatherLoading,
   isBuying,
+  sandboxMode,
+  onApplyPreset,
   onPurchasePolicy,
 }) {
   const cityObj =
@@ -29,10 +40,11 @@ export default function BuyPolicyForm({
   const cityWeather = weatherByCity[selectedCity];
 
   const numericPremium = parseFloat(premium);
-  const payoutPreview =
-    !Number.isNaN(numericPremium) && numericPremium > 0
-      ? (numericPremium * 4).toFixed(2)
-      : "0.00";
+  const payoutNum =
+    !Number.isNaN(numericPremium) && numericPremium > 0 ? numericPremium * 4 : 0;
+  const payoutPreview = payoutNum.toFixed(2);
+  const poolAfterPremium = (Number(poolBalance) || 0) + (numericPremium || 0);
+  const insufficientPool = payoutNum > 0 && payoutNum > poolAfterPremium;
 
   return (
     <div className="glass-card rounded-2xl p-6">
@@ -40,11 +52,31 @@ export default function BuyPolicyForm({
         <div>
           <h2 className="text-lg font-bold text-white">Buy Micro-Insurance</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Configure city, hazard threshold, and micro-premium in AVAX.
+            Configure city, parametric trigger, and micro-premium in AVAX.
           </p>
         </div>
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E84142]/15 text-[#E84142]">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E84142]/15 text-[#E84142] ring-1 ring-[#E84142]/30">
           <ShieldPlus className="h-5 w-5" />
+        </div>
+      </div>
+
+      {/* 1-Click Quick Scenarios */}
+      <div className="mt-4">
+        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <Zap className="h-3 w-3 text-[#E84142]" />
+          <span>Quick Climate Presets</span>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {PROTECTION_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onApplyPreset(preset)}
+              className="cursor-pointer rounded-lg border border-white/10 bg-slate-900/75 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-[#E84142]/50 hover:bg-[#E84142]/10 hover:text-white"
+            >
+              {preset.title}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -82,7 +114,7 @@ export default function BuyPolicyForm({
             {cityWeather &&
             (cityWeather.temperature !== null ||
               cityWeather.precipitation !== null) ? (
-              <span className="font-mono font-medium text-white">
+              <span className="font-mono font-semibold text-white">
                 {cityWeather.temperature !== null
                   ? `${cityWeather.temperature}°C`
                   : "--"}{" "}
@@ -93,7 +125,9 @@ export default function BuyPolicyForm({
               </span>
             ) : (
               <span className="text-slate-500">
-                {weatherLoading ? "Loading telemetry..." : "Telemetry unavailable"}
+                {weatherLoading
+                  ? "Loading telemetry..."
+                  : "Telemetry unavailable"}
               </span>
             )}
           </div>
@@ -139,12 +173,17 @@ export default function BuyPolicyForm({
         {/* Threshold & Premium Grid */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label
-              htmlFor="threshold-input"
-              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
-            >
-              Trigger Threshold ({hazardObj.unit})
-            </label>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label
+                htmlFor="threshold-input"
+                className="text-xs font-semibold uppercase tracking-wider text-slate-300"
+              >
+                Trigger ({hazardObj.unit})
+              </label>
+              <span className="font-mono text-[10px] text-slate-400">
+                {hazardObj.minThreshold}–{hazardObj.maxThreshold} {hazardObj.unit}
+              </span>
+            </div>
             <input
               id="threshold-input"
               type="number"
@@ -155,15 +194,45 @@ export default function BuyPolicyForm({
               onChange={(e) => onChangeThreshold(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-slate-900/90 px-3.5 py-2.5 font-mono text-sm text-white outline-none transition focus:border-[#E84142] focus:ring-2 focus:ring-[#E84142]/20"
             />
+            <input
+              type="range"
+              min={hazardObj.minThreshold}
+              max={hazardObj.maxThreshold}
+              value={Math.min(
+                hazardObj.maxThreshold,
+                Math.max(hazardObj.minThreshold, Number(threshold) || hazardObj.defaultThreshold)
+              )}
+              onChange={(e) => onChangeThreshold(e.target.value)}
+              aria-label="Adjust trigger threshold slider"
+              className="mt-2 h-1.5 w-full cursor-pointer accent-[#E84142]"
+            />
           </div>
 
           <div>
-            <label
-              htmlFor="premium-input"
-              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
-            >
-              Premium (AVAX)
-            </label>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label
+                htmlFor="premium-input"
+                className="text-xs font-semibold uppercase tracking-wider text-slate-300"
+              >
+                Premium (AVAX)
+              </label>
+              <div className="flex gap-1">
+                {PREMIUM_PRESETS.map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onChangePremium(val)}
+                    className={`cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition ${
+                      String(premium) === val
+                        ? "bg-[#E84142] text-white"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {val}
+                  </button>
+                ))}
+              </div>
+            </div>
             <input
               id="premium-input"
               type="number"
@@ -178,8 +247,8 @@ export default function BuyPolicyForm({
         </div>
 
         {/* 4x Coverage Banner */}
-        <div className="flex items-center justify-between rounded-xl border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-[#10B981]">
+        <div className="flex items-center justify-between rounded-xl border border-[#10B981]/35 bg-[#10B981]/10 px-4 py-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#10B981]">
             <Sparkles className="h-4 w-4 shrink-0" />
             <span>Instant Coverage Payout: {payoutPreview} AVAX (4x)</span>
           </div>
@@ -188,21 +257,38 @@ export default function BuyPolicyForm({
           </span>
         </div>
 
+        {insufficientPool && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              Pool balance ({Number(poolBalance).toFixed(3)} AVAX) is below the{" "}
+              {payoutPreview} AVAX payout requirement. Click{" "}
+              <strong>Fund Pool (+0.2 AVAX)</strong> first.
+            </span>
+          </div>
+        )}
+
         {/* Submit Button */}
         <button
           type="submit"
           disabled={isBuying}
-          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-5 py-3 text-sm font-bold text-white shadow-lg shadow-[#E84142]/25 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-5 py-3 text-sm font-bold text-white shadow-lg shadow-[#E84142]/25 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isBuying ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Confirming Policy on Avalanche...</span>
+              <span>
+                {sandboxMode
+                  ? "Creating Sandbox Policy..."
+                  : "Confirming Policy on Avalanche..."}
+              </span>
             </>
           ) : (
             <>
               <ShieldPlus className="h-4 w-4" />
-              <span>Purchase Policy</span>
+              <span>
+                {sandboxMode ? "Purchase Policy (Sandbox)" : "Purchase Policy"}
+              </span>
             </>
           )}
         </button>
