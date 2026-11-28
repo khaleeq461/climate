@@ -545,6 +545,11 @@ test("7. UTC observed vs forecast boundary, methodology transparency, and anti-s
     () => verifyPolicyCoordinates("CustomHub", -95, 200),
     (err) => err.statusCode === 400
   );
+  // Rejects unverified client coordinate fallback when city string lacks coordinates
+  await assert.rejects(
+    () => verifyPolicyCoordinates("My Location", 36.5, -116.9),
+    (err) => err.statusCode === 400
+  );
 });
 
 test("8. End-to-end backend oracle pipeline: timestamp/threshold checks -> signed attestation -> on-chain verification", async () => {
@@ -705,6 +710,44 @@ test("8. End-to-end backend oracle pipeline: timestamp/threshold checks -> signe
         }),
       (err) => err.statusCode === 409
     );
+
+    // G) Cumulative 24h rainfall aggregation inside [createdAt, feedObservedTimestamp] only
+    await (
+      await ctx.pool
+        .connect(ctx.user1)
+        .buyPolicy("Swabi/Topi", "Heavy Rainfall (mm)", 50n, 30 * ONE_DAY, {
+          value: ethers.parseEther("0.1"),
+        })
+    ).wait();
+    const rainBlock = await ctx.provider.getBlock("latest");
+    const rainNow = Math.ceil((Number(rainBlock.timestamp) + 120) / 60) * 60;
+    const t0Iso = new Date((rainNow - 7200) * 1000).toISOString().slice(0, 16);
+    const t1Iso = new Date(rainNow * 1000).toISOString().slice(0, 16);
+    const futureRainIso = new Date((rainNow + 3600) * 1000).toISOString().slice(0, 16);
+    const rainAtt = await generateOracleAttestationPayload({
+      policyId: 2,
+      mode: "live",
+      contractAddress: ctx.poolAddress,
+      oraclePrivateKey: ctx.oracleWallet.privateKey,
+      rpcQueryFn,
+      nowFn: () => rainNow,
+      weatherFetchFn: async () => ({
+        ok: true,
+        json: async () => ({
+          latitude: 34.12,
+          longitude: 72.47,
+          current: { time: t1Iso, temperature_2m: 25, precipitation: 14 },
+          hourly: {
+            // t0 is BEFORE policy.createdAt -> excluded!
+            // futureRainIso is AFTER feedObservedTimestamp -> excluded!
+            time: [t0Iso, t1Iso, futureRainIso],
+            temperature_2m: [24, 25, 26],
+            precipitation: [45, 55, 80],
+          },
+        }),
+      }),
+    });
+    assert.equal(rainAtt.observedValue, 55); // Strictly post-createdAt & non-future (55mm, NOT 45+55+80)
   } finally {
     await ctx.gProvider.disconnect();
   }
@@ -972,8 +1015,10 @@ test("11. Adversarial security & QA regression tests (SVG XSS guard, fail-closed
     const rpcQueryFn = async (fn) => fn(ctx.provider);
 
     const prevAllowSim = process.env.ALLOW_TEST_SIMULATION;
+    const prevSimAllowlist = process.env.SIMULATION_ALLOWED_ADDRESSES;
     const prevPrivKey = process.env.PRIVATE_KEY;
     delete process.env.ALLOW_TEST_SIMULATION;
+    delete process.env.SIMULATION_ALLOWED_ADDRESSES;
     process.env.PRIVATE_KEY = "0x" + "1".repeat(64);
     try {
       // Must NOT fall back to PRIVATE_KEY when ORACLE_PRIVATE_KEY is unset
@@ -1003,9 +1048,28 @@ test("11. Adversarial security & QA regression tests (SVG XSS guard, fail-closed
           }),
         (err) => err.statusCode === 403
       );
+
+      // Must block non-allowlisted wallets when SIMULATION_ALLOWED_ADDRESSES is set
+      process.env.SIMULATION_ALLOWED_ADDRESSES = attackerWallet.address;
+      await assert.rejects(
+        () =>
+          generateOracleAttestationPayload({
+            policyId: 1,
+            mode: "simulate",
+            simulatedObservedValue: 50,
+            allowSimulation: true,
+            contractAddress: ctx.poolAddress,
+            oraclePrivateKey: ctx.oracleWallet.privateKey,
+            rpcQueryFn,
+            nowFn: () => nowTs,
+          }),
+        (err) => err.statusCode === 403
+      );
     } finally {
       if (prevAllowSim !== undefined) process.env.ALLOW_TEST_SIMULATION = prevAllowSim;
       else delete process.env.ALLOW_TEST_SIMULATION;
+      if (prevSimAllowlist !== undefined) process.env.SIMULATION_ALLOWED_ADDRESSES = prevSimAllowlist;
+      else delete process.env.SIMULATION_ALLOWED_ADDRESSES;
       if (prevPrivKey !== undefined) process.env.PRIVATE_KEY = prevPrivKey;
       else delete process.env.PRIVATE_KEY;
     }

@@ -272,6 +272,7 @@ export default function App() {
       apparentTemperature: w.apparentTemperature,
       humidity: w.humidity,
       precipitation: w.precipitation,
+      precipitation24h: w.precipitation24h,
       rain: w.rain,
       windSpeed: w.windSpeed,
       pressure: w.pressure,
@@ -476,29 +477,28 @@ export default function App() {
             isPaused: Boolean(stats.isPaused),
           });
 
-          // Query recent Fuji logs within RPC 2048-block cap
-          const fromBlock = Math.max(0, latestBlock - 1900);
+          // Chunk-scan last 10,000 blocks (~5.5h on Fuji) within RPC 2048-block per-query limit
+          const queryLogsChunked = async (contract, filter, span = 10000, chunkSize = 2000) => {
+            const startBlock = Math.max(0, latestBlock - span);
+            const ranges = [];
+            for (let b = startBlock; b <= latestBlock; b += chunkSize + 1) {
+              ranges.push([b, Math.min(latestBlock, b + chunkSize)]);
+            }
+            const chunkResults = await Promise.all(
+              ranges.map(([fromB, toB]) =>
+                contract.queryFilter(filter, fromB, toB).catch(() => [])
+              )
+            );
+            return chunkResults.flat();
+          };
+
           const [fundedLogs, purchasedLogs, observationLogs, payoutLogs, expiredLogs] =
             await Promise.all([
-              poolContract
-                .queryFilter(poolContract.filters.PoolFunded(), fromBlock, latestBlock)
-                .catch(() => []),
-              poolContract
-                .queryFilter(poolContract.filters.PolicyPurchased(), fromBlock, latestBlock)
-                .catch(() => []),
-              poolContract
-                .queryFilter(
-                  poolContract.filters.OracleObservationRecorded(),
-                  fromBlock,
-                  latestBlock
-                )
-                .catch(() => []),
-              poolContract
-                .queryFilter(poolContract.filters.PayoutExecuted(), fromBlock, latestBlock)
-                .catch(() => []),
-              poolContract
-                .queryFilter(poolContract.filters.PolicyExpired(), fromBlock, latestBlock)
-                .catch(() => []),
+              queryLogsChunked(poolContract, poolContract.filters.PoolFunded()),
+              queryLogsChunked(poolContract, poolContract.filters.PolicyPurchased()),
+              queryLogsChunked(poolContract, poolContract.filters.OracleObservationRecorded()),
+              queryLogsChunked(poolContract, poolContract.filters.PayoutExecuted()),
+              queryLogsChunked(poolContract, poolContract.filters.PolicyExpired()),
             ]);
 
           const mergedLogs = [
@@ -581,13 +581,10 @@ export default function App() {
               );
               const [rawCerts, mintLogs] = await Promise.all([
                 certContract.getCertificatesOfOwner(targetUser),
-                certContract
-                  .queryFilter(
-                    certContract.filters.CertificateMinted(null, null, targetUser),
-                    fromBlock,
-                    latestBlock
-                  )
-                  .catch(() => []),
+                queryLogsChunked(
+                  certContract,
+                  certContract.filters.CertificateMinted(null, null, targetUser)
+                ),
               ]);
 
               const mintTxByTokenId = {};

@@ -235,7 +235,7 @@ export default function DashboardView({
                 const w = weatherByCity[policy.city];
                 const liveReading = w
                   ? isRain
-                    ? w.precipitation
+                    ? (w.precipitation24h ?? w.precipitation)
                     : w.temperature
                   : null;
                 const thresholdNum = Number(policy.threshold) || 1;

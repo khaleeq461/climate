@@ -286,7 +286,7 @@ export default function RiskPoolView({
 
         {onChainEvents.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-slate-800 bg-[#070D1B]/60 p-8 text-center text-xs text-slate-400">
-            No recent Fuji contract events inside the last 1,900 blocks.
+            No recent Fuji contract events inside the last 10,000 blocks.
             Purchase a policy or deposit liquidity to inspect live event logs.
           </div>
         ) : (

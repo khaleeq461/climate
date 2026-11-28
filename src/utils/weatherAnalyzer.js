@@ -75,6 +75,18 @@ export async function fetchCityForecast(city, fetchFn = fetch) {
       }
     }
 
+    const precip24Hours = observedHours.slice(-24);
+    const precipitation24h =
+      precip24Hours.length > 0
+        ? Number(
+            precip24Hours
+              .reduce((sum, h) => sum + (Number(h.precipitation) || 0), 0)
+              .toFixed(1)
+          )
+        : typeof current?.precipitation === "number"
+          ? current.precipitation
+          : null;
+
     return {
       name: city.name,
       lat: typeof data?.latitude === "number" ? data.latitude : city.lat,
@@ -93,6 +105,7 @@ export async function fetchCityForecast(city, fetchFn = fetch) {
           : null,
       precipitation:
         typeof current?.precipitation === "number" ? current.precipitation : null,
+      precipitation24h,
       rain: typeof current?.rain === "number" ? current.rain : null,
       windSpeed:
         typeof current?.wind_speed_10m === "number" ? current.wind_speed_10m : null,
@@ -198,7 +211,11 @@ export function analyzeCityWeather(city, weather) {
   const currentTemp =
     typeof weather.temperature === "number" ? weather.temperature : 0;
   const currentRain =
-    typeof weather.precipitation === "number" ? weather.precipitation : 0;
+    typeof weather.precipitation24h === "number"
+      ? weather.precipitation24h
+      : typeof weather.precipitation === "number"
+        ? weather.precipitation
+        : 0;
   const humidity =
     typeof weather.humidity === "number" ? weather.humidity : 0;
   const windSpeed =
