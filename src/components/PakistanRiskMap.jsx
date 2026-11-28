@@ -1,5 +1,13 @@
-import { MapPin, Radio, ThermometerSun, CloudRain } from "lucide-react";
+import {
+  MapPin,
+  Radio,
+  ThermometerSun,
+  CloudRain,
+  Wind,
+  Droplets,
+} from "lucide-react";
 import { PAKISTAN_CITIES } from "../constants/climateData";
+import { analyzeCityWeather } from "../utils/weatherAnalyzer";
 
 function projectCoords(lat, lon) {
   const minLon = 60.5;
@@ -59,6 +67,16 @@ export default function PakistanRiskMap({
   const activeCity =
     PAKISTAN_CITIES.find((c) => c.name === selectedCity) || PAKISTAN_CITIES[0];
   const activeWeather = weatherByCity[activeCity.name];
+  const analysis = analyzeCityWeather(activeCity, activeWeather);
+
+  const riskBadgeClass =
+    analysis.riskLevel === "Critical"
+      ? "border-[#E84142]/50 bg-[#E84142]/20 text-[#fda4af]"
+      : analysis.riskLevel === "High"
+        ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+        : analysis.riskLevel === "Elevated"
+          ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
+          : "border-[#10B981]/40 bg-[#10B981]/15 text-[#6ee7b7]";
 
   return (
     <div className="glass-card-subtle relative overflow-hidden rounded-2xl p-4">
@@ -236,12 +254,14 @@ export default function PakistanRiskMap({
                 <MapPin className="h-3.5 w-3.5 text-[#E84142]" />
                 <span>{activeCity.name}</span>
               </div>
-              <span className="rounded-md bg-black/30 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                Elev {activeCity.elevation}
+              <span
+                className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${riskBadgeClass}`}
+              >
+                {analysis.riskLevel} ({analysis.riskScore}/100)
               </span>
             </div>
             <p className="mt-1 text-[11px] text-slate-300">
-              {activeCity.region} · {activeCity.riskTag}
+              {activeCity.region} · Elev {activeCity.elevation} · {activeCity.riskTag}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="rounded-lg bg-black/25 p-2">
@@ -263,6 +283,28 @@ export default function PakistanRiskMap({
                 <div className="mt-0.5 font-mono text-sm font-bold text-white">
                   {activeWeather && activeWeather.precipitation !== null
                     ? `${activeWeather.precipitation} mm`
+                    : "--"}
+                </div>
+              </div>
+              <div className="rounded-lg bg-black/25 p-2">
+                <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                  <Droplets className="h-3 w-3 text-cyan-400" />
+                  <span>Humidity</span>
+                </div>
+                <div className="mt-0.5 font-mono text-xs font-semibold text-slate-100">
+                  {activeWeather && activeWeather.humidity !== null
+                    ? `${activeWeather.humidity}%`
+                    : "--"}
+                </div>
+              </div>
+              <div className="rounded-lg bg-black/25 p-2">
+                <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                  <Wind className="h-3 w-3 text-emerald-400" />
+                  <span>Wind</span>
+                </div>
+                <div className="mt-0.5 font-mono text-xs font-semibold text-slate-100">
+                  {activeWeather && activeWeather.windSpeed !== null
+                    ? `${activeWeather.windSpeed} km/h`
                     : "--"}
                 </div>
               </div>

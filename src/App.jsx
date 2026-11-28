@@ -112,6 +112,7 @@ export default function App() {
   const [weatherByCity, setWeatherByCity] = useState({});
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState("");
+  const [lastWeatherSync, setLastWeatherSync] = useState("");
 
   // Loading & toast state
   const [isConnecting, setIsConnecting] = useState(false);
@@ -150,21 +151,47 @@ export default function App() {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 8000);
           try {
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,precipitation`;
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,precipitation_sum&forecast_days=5&timezone=auto`;
             const res = await fetch(url, { signal: controller.signal });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             const current = data?.current;
+            const dailyRaw = data?.daily;
+            const dailyTimes = Array.isArray(dailyRaw?.time) ? dailyRaw.time : [];
+            const dailyTemps = Array.isArray(dailyRaw?.temperature_2m_max)
+              ? dailyRaw.temperature_2m_max
+              : [];
+            const dailyRains = Array.isArray(dailyRaw?.precipitation_sum)
+              ? dailyRaw.precipitation_sum
+              : [];
+
+            const daily = dailyTimes.map((dateStr, idx) => ({
+              date: dateStr,
+              maxTemp:
+                typeof dailyTemps[idx] === "number" ? dailyTemps[idx] : null,
+              rainSum:
+                typeof dailyRains[idx] === "number" ? dailyRains[idx] : null,
+            }));
+
             return {
               name: city.name,
               temperature:
                 typeof current?.temperature_2m === "number"
                   ? current.temperature_2m
                   : null,
+              humidity:
+                typeof current?.relative_humidity_2m === "number"
+                  ? current.relative_humidity_2m
+                  : null,
               precipitation:
                 typeof current?.precipitation === "number"
                   ? current.precipitation
                   : null,
+              windSpeed:
+                typeof current?.wind_speed_10m === "number"
+                  ? current.wind_speed_10m
+                  : null,
+              daily,
             };
           } finally {
             clearTimeout(timeoutId);
@@ -179,13 +206,17 @@ export default function App() {
           successCount += 1;
           nextWeather[item.value.name] = {
             temperature: item.value.temperature,
+            humidity: item.value.humidity,
             precipitation: item.value.precipitation,
+            windSpeed: item.value.windSpeed,
+            daily: item.value.daily,
           };
         }
       }
 
       if (successCount > 0) {
         setWeatherByCity((prev) => ({ ...prev, ...nextWeather }));
+        setLastWeatherSync(formatClockTime());
       }
       if (successCount === 0) {
         setWeatherError(
@@ -343,7 +374,7 @@ export default function App() {
     }
   }, [refreshContractData, showToast, switchToFuji]);
 
-  // Initial weather + contract load
+  // Initial weather + contract load + 60s live weather auto-sync
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
@@ -352,8 +383,16 @@ export default function App() {
       await Promise.all([fetchAllWeather(), refreshContractData()]);
     };
     bootstrap();
+
+    const intervalId = setInterval(() => {
+      if (active) {
+        fetchAllWeather();
+      }
+    }, 60000);
+
     return () => {
       active = false;
+      clearInterval(intervalId);
     };
   }, [fetchAllWeather, refreshContractData]);
 
@@ -775,10 +814,16 @@ export default function App() {
                 sandboxMode={sandboxMode}
                 selectedCity={selectedCity}
                 onSelectCity={setSelectedCity}
+                onApplyRecommendation={(cityName, hazardLabel, recThreshold) => {
+                  setSelectedCity(cityName);
+                  setSelectedHazard(hazardLabel);
+                  setThreshold(String(recThreshold));
+                }}
                 policies={effectivePolicies}
                 weatherByCity={weatherByCity}
                 weatherLoading={weatherLoading}
                 weatherError={weatherError}
+                lastWeatherSync={lastWeatherSync}
                 triggeringPolicyId={triggeringPolicyId}
                 activityLog={activityLog}
                 onRefreshWeather={fetchAllWeather}

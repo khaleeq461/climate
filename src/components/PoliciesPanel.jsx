@@ -1,27 +1,40 @@
 import {
   Activity,
   AlertTriangle,
+  BrainCircuit,
+  CalendarDays,
   CheckCircle2,
   CloudRain,
   ExternalLink,
   History,
   Loader2,
   RefreshCw,
+  ShieldAlert,
   ThermometerSun,
   Zap,
 } from "lucide-react";
 import { PAKISTAN_CITIES } from "../constants/climateData";
+import { analyzeCityWeather } from "../utils/weatherAnalyzer";
 import PakistanRiskMap from "./PakistanRiskMap";
+
+function formatForecastDay(dateStr) {
+  if (!dateStr) return "--";
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString("en-US", { weekday: "short", day: "numeric" });
+}
 
 export default function PoliciesPanel({
   account,
   sandboxMode,
   selectedCity,
   onSelectCity,
+  onApplyRecommendation,
   policies,
   weatherByCity,
   weatherLoading,
   weatherError,
+  lastWeatherSync,
   triggeringPolicyId,
   activityLog,
   onRefreshWeather,
@@ -30,9 +43,17 @@ export default function PoliciesPanel({
   const getHazardUnit = (hazardType) =>
     hazardType?.toLowerCase().includes("rain") ? "mm" : "°C";
 
+  const activeCity =
+    PAKISTAN_CITIES.find((c) => c.name === selectedCity) || PAKISTAN_CITIES[0];
+  const selectedWeather = weatherByCity[activeCity.name];
+  const analysis = analyzeCityWeather(activeCity, selectedWeather);
+  const dailyForecast = Array.isArray(selectedWeather?.daily)
+    ? selectedWeather.daily
+    : [];
+
   return (
     <div className="space-y-6">
-      {/* Live Weather Oracle + Interactive Radar Map */}
+      {/* Live Weather Oracle + Interactive Radar Map + Climate Analysis */}
       <div className="glass-card rounded-2xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
           <div className="flex items-center gap-2.5">
@@ -40,11 +61,18 @@ export default function PoliciesPanel({
               <Activity className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white">
-                Live Weather Oracle
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold text-white">
+                  Live Weather Oracle
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 text-[10px] font-semibold text-[#10B981]">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#10B981]" />
+                  Auto-Sync 60s
+                </span>
+              </div>
               <p className="text-xs text-slate-400">
-                Real-time telemetry from Open-Meteo across monitored Pakistani cities
+                Real-time telemetry &amp; 5-day forecast from Open-Meteo
+                {lastWeatherSync ? ` · Updated ${lastWeatherSync}` : ""}
               </p>
             </div>
           </div>
@@ -79,6 +107,121 @@ export default function PoliciesPanel({
           />
         </div>
 
+        {/* Weather Intelligence & 5-Day Risk Analysis */}
+        <div className="glass-card-subtle mt-4 rounded-2xl p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+            <div className="flex items-center gap-2">
+              <BrainCircuit className="h-4 w-4 text-[#10B981]" />
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Climate Risk Analyzer · {activeCity.name}
+              </span>
+            </div>
+
+            {onApplyRecommendation && (
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyRecommendation(
+                    activeCity.name,
+                    analysis.suggestedHazard,
+                    analysis.suggestedThreshold
+                  )
+                }
+                className="cursor-pointer rounded-lg border border-[#10B981]/35 bg-[#10B981]/15 px-2.5 py-1 text-[11px] font-semibold text-[#6ee7b7] transition hover:bg-[#10B981]/25"
+              >
+                Apply Recommended Cover
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">Climate Risk Index</div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="font-mono text-lg font-bold text-white">
+                  {analysis.riskScore}
+                  <span className="text-xs text-slate-400">/100</span>
+                </span>
+                <span className="text-xs font-semibold text-[#10B981]">
+                  {analysis.riskLevel}
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    analysis.riskScore >= 85
+                      ? "bg-[#E84142]"
+                      : analysis.riskScore >= 65
+                        ? "bg-amber-400"
+                        : "bg-[#10B981]"
+                  }`}
+                  style={{ width: `${analysis.riskScore}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">5-Day Forecast Peak</div>
+              <div className="mt-1 font-mono text-sm font-bold text-amber-300">
+                {analysis.peakTemp5d !== null ? `${analysis.peakTemp5d}°C` : "--"}{" "}
+                <span className="text-slate-500">·</span>{" "}
+                <span className="text-sky-300">
+                  {analysis.totalRain5d !== null
+                    ? `${analysis.totalRain5d} mm`
+                    : "--"}
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">
+                Heat {analysis.heatPct}% · Rain {analysis.rainPct}% of trigger
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">Recommended Trigger</div>
+              <div className="mt-1 text-xs font-bold text-white">
+                {analysis.suggestedHazard}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-slate-300">
+                Threshold ≥ {analysis.suggestedThreshold}{" "}
+                {analysis.suggestedHazard.includes("Rain") ? "mm" : "°C"}
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-3 rounded-xl border border-white/5 bg-black/25 px-3 py-2 text-xs leading-relaxed text-slate-300">
+            <strong className="text-white">Oracle Assessment:</strong>{" "}
+            {analysis.advisory}
+          </p>
+
+          {dailyForecast.length > 0 && (
+            <div className="mt-3">
+              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <CalendarDays className="h-3.5 w-3.5 text-sky-400" />
+                <span>5-Day Open-Meteo Forecast ({activeCity.name})</span>
+              </div>
+              <div className="grid grid-cols-5 gap-2">
+                {dailyForecast.map((day) => (
+                  <div
+                    key={day.date}
+                    className="rounded-xl border border-white/5 bg-slate-900/65 p-2 text-center"
+                  >
+                    <div className="text-[10px] font-medium text-slate-400">
+                      {formatForecastDay(day.date)}
+                    </div>
+                    <div className="mt-1 font-mono text-xs font-bold text-amber-300">
+                      {day.maxTemp !== null ? `${day.maxTemp}°C` : "--"}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-sky-300">
+                      {day.rainSum !== null ? `${day.rainSum} mm` : "--"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* All 5 Monitored Hubs */}
         <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
           {PAKISTAN_CITIES.map((city) => {
             const w = weatherByCity[city.name];
@@ -162,9 +305,22 @@ export default function PoliciesPanel({
                   ? w.precipitation
                   : w.temperature
                 : null;
+              const forecastPeak =
+                w && Array.isArray(w.daily) && w.daily.length > 0
+                  ? Math.max(
+                      ...w.daily
+                        .map((d) => (isRain ? d.rainSum : d.maxTemp))
+                        .filter((v) => typeof v === "number")
+                    )
+                  : null;
               const thresholdNum = Number(policy.threshold) || 1;
               const isBreached =
                 liveReading !== null && liveReading >= thresholdNum;
+              const forecastWatch =
+                !isBreached &&
+                forecastPeak !== null &&
+                Number.isFinite(forecastPeak) &&
+                forecastPeak >= thresholdNum * 0.8;
               const proximityPct =
                 liveReading !== null
                   ? Math.max(
@@ -191,6 +347,12 @@ export default function PoliciesPanel({
                         <span className="text-xs text-slate-400">
                           · {policy.hazardType}
                         </span>
+                        {forecastWatch && policy.active && !policy.claimed && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                            <ShieldAlert className="h-3 w-3" />
+                            5d Forecast Watch
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -251,6 +413,9 @@ export default function PoliciesPanel({
                     <div className="mb-1 flex items-center justify-between text-[11px]">
                       <span className="text-slate-400">
                         Threshold Proximity
+                        {forecastPeak !== null && Number.isFinite(forecastPeak)
+                          ? ` · 5d Peak: ${forecastPeak} ${unit}`
+                          : ""}
                       </span>
                       <span
                         className={`font-mono font-semibold ${
