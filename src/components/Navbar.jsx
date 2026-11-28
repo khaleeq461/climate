@@ -48,14 +48,9 @@ export default function Navbar({
               <Shield className="h-5 w-5 text-white" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-lg font-extrabold tracking-tight text-white">
-                  AvaShield
-                </span>
-                <span className="rounded-full border border-[#E84142]/35 bg-[#E84142]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#ff7677]">
-                  Pakistan
-                </span>
-              </div>
+              <span className="text-lg font-extrabold tracking-tight text-white">
+                AvaShield
+              </span>
               <p className="text-xs text-slate-400">
                 Parametric Climate Micro-Insurance
               </p>

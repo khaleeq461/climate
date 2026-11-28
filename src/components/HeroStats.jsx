@@ -36,7 +36,7 @@ export default function HeroStats({
           </div>
 
           <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-3xl lg:text-[34px]">
-            Instant Climate Protection for Pakistan
+            Instant Parametric Climate Protection
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
             Zero claim adjusters. Zero paperwork. Households and farmers lock
