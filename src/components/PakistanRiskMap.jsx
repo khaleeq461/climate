@@ -85,7 +85,7 @@ export default function PakistanRiskMap({
         <div className="flex items-center gap-2">
           <Radio className="h-4 w-4 text-[#E84142]" />
           <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
-            Pakistan Indus-Basin Oracle Radar
+            Indus-Basin Pilot Radar · Global GPS Supported
           </span>
         </div>
         <span className="text-[11px] text-slate-400">

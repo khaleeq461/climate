@@ -35,12 +35,12 @@ const LIFECYCLE_STEPS = [
     icon: Compass,
     accent: "text-sky-400",
     summary:
-      "Select an Indus Basin regional hub or detect live browser GPS coordinates. AvaShield separates verified Open-Meteo observed readings from 5-day predictive NWP forecasts.",
+      "Select a seeded climate risk corridor or detect live browser GPS coordinates worldwide. AvaShield separates verified Open-Meteo observed readings from 5-day predictive NWP forecasts.",
     detailTitle: "What happens at Step 01",
     bullets: [
       "Open-Meteo queries current UTC conditions, past 8h hourly measurements, 3-day history, and 5-day forecast.",
       "Transparent risk index combines Heat % (vs 40°C), Rain % (vs 50mm), and Humidity Stress.",
-      "GPS detection binds immutable (lat, lon) coordinates directly inside policy creation.",
+      "GPS detection embeds verified (lat, lon) coordinates directly inside the policy's on-chain location string.",
     ],
     contractArtifact: "Data Feed: Open-Meteo UTC · Non-custodial",
   },

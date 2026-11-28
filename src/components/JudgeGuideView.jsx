@@ -40,7 +40,7 @@ const INTERACTIVE_DEMO_STEPS = [
     summary:
       "Connect MetaMask (or toggle Controlled Simulation Mode if evaluating without test AVAX). Verify Chain ID 43113 (0xA869) and check your AVAX balance.",
     expectedOutcome:
-      "Header displays connected address, AVAX balance, and green Fuji status; live pool balance (~0.0800 AVAX) loads from AvaShieldV2.",
+      "Header displays connected address, AVAX balance, and green Fuji status; live pool liquidity loads directly from AvaShieldV2.",
   },
   {
     id: 1,

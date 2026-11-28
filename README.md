@@ -2,91 +2,122 @@
 
 **Climate Protection. Automated. Transparent. Instant.**
 
-AvaShield is a full-stack decentralized parametric climate micro-insurance platform built on **Avalanche Fuji C-Chain**, combining a security-hardened Solidity pool (`AvaShieldV2`), soulbound ERC-721 certificates (`AvaShieldCertificate`), an EIP-191 backend weather oracle signer, and real-time Open-Meteo meteorological intelligence.
+AvaShield is a full-stack decentralized parametric climate micro-insurance platform built on **Avalanche Fuji C-Chain**, uniting an OpenZeppelin-hardened solvency pool (`AvaShieldV2`), non-transferable ERC-721 protection certificates (`AvaShieldCertificate`), an EIP-191 backend oracle attestation service (`/api/oracle-attest`), and real-time Open-Meteo meteorological intelligence.
+
+> **Evaluation Transparency Notice:** All live smart contract logic, oracle validation, client flows, and security fixes below are verified against the repository and **Avalanche Fuji Testnet (43113)**. Future decentralization upgrades (Chainlink DON, USDC vaults, Redis rate limits, multisig governance) are explicitly tagged as **Roadmap**. Security verification reflects an **internal engineering audit**—no external third-party audit has been performed.
 
 ---
 
-## Problem & Solution
-
-Traditional indemnity insurance fails climate-vulnerable farmers, workers, and households across Pakistan's Indus Basin and emerging markets due to:
-- High minimum premiums and 25–40% underwriting/adjuster overhead
-- 60–180 day post-disaster claim inspections before families receive cash relief
-- Opaque balance sheets and disputed payouts
-
-**How AvaShield Solves It:**
-1. **Actuarial Micro-Premiums + On-Chain Reserve Caps:** Built with OpenZeppelin `AccessControl`, `Pausable`, `ReentrancyGuard`, `ECDSA`, and `ERC721`. Severe tail triggers (`>= 40°C` / `>= 50mm`) earn **4.0x** cover and moderate triggers (`35–39°C` / `30–49mm`) earn **2.5x** cover, constrained by an **80% single-policy exposure cap** and **90% pool utilization limit**.
-2. **Owner-Only Settlement & Soulbound ERC-721 NFTs:** Only `policy.holder` can claim (`NotPolicyOwner` otherwise). Every policy mints a non-transferable **Policy Certificate NFT** and verified settlement mints an immutable **Claim Receipt NFT** with zero personal data on-chain.
-3. **Verifiable Oracle Attestations:** Payouts cannot be triggered by unverified client API inputs. A dedicated backend oracle (`/api/oracle-attest`) independently fetches live **Open-Meteo** observations, verifies threshold breach and policy eligibility, and signs an EIP-191 attestation verified on-chain via `ORACLE_ROLE` ECDSA with freshness and replay guards.
-
----
-
-## Tech Stack
-
-- **Smart Contracts:** Solidity `^0.8.20` + OpenZeppelin Contracts `v5.0.2` (`AvaShieldV2.sol`, `AvaShieldCertificate.sol`, legacy `AvaShield.sol`)
-- **Network:** Avalanche Fuji C-Chain (`Chain ID: 43113 / 0xA869`)
-- **Frontend:** React 19, Vite 8, Tailwind CSS v4, `lucide-react`, `ethers` v6 (EIP-6963 multi-wallet + RPC fallback)
-- **Oracle & Serverless API:** Node.js + Vercel Serverless Functions (`api/oracle-attest.js`, `api/pin-metadata.js`, `lib/oracleService.mjs`)
-- **Weather Telemetry:** Open-Meteo API (`current`, `past_days=3` historical observations, `forecast_days=5` projections) + BigDataCloud reverse-geocoding for GPS detection
-- **Automated Testing:** `node:test` + `ganache` EVM security suite (`tests/avashield.test.mjs`)
-
----
-
-## Actuarial 4x Sustainability & Oracle Limitations
-
-- **Why Flat 4x Needed Guardrails:** A naive 4.0x multiplier breaks pool math whenever actual trigger frequency exceeds 25% (`p * 4 > 1`) or users pick thresholds near ambient weather (`30°C`). `AvaShieldV2.calculateCoverage()` enforces threshold floors (`35°C` heat / `30mm` rain), restricts `4.0x` strictly to tail risks (`>= 40°C` / `>= 50mm`), scales moderate triggers to `2.5x`, caps any single policy at `80%` of post-premium pool balance, and caps total reserved liability at `90%` of the pool.
-- **Server-Side Verification:** `/api/oracle-attest` reads policy thresholds from Fuji RPC and fetches Open-Meteo observations directly on the server before signing EIP-191 digests bound to `(chainId, contractAddress, policyId, holder, city, hazardType, observedValue, observedTimestamp, dataSourceHash, isSimulated)`.
-- **Controlled Testnet Simulations:** When `ALLOW_TEST_SIMULATION=true` on Fuji Testnet, judges can execute a controlled simulation (`mode: "simulate"`), which is permanently tagged `isSimulated = true` on-chain in both `PayoutExecuted` and the Claim Receipt NFT.
-- **Limitations Documented:**
-  1. Uses a single authorized `ORACLE_ROLE` ECDSA signer in this testnet release (planned Phase 2 upgrade: Chainlink Functions decentralized quorum).
-  2. Serverless signing endpoints require Vercel or `npm run dev` (pure static hosting like GitHub Pages cannot run `/api/oracle-attest`).
-  3. Coverage is AVAX-denominated (exposing premiums/payouts to token volatility vs. USDC) and liquidity remains bounded under correlated extreme disasters until reinsured.
-  4. Certificate NFTs use deterministic on-chain Base64 JSON `tokenURI` by default and pin to IPFS when `PINATA_JWT` is set in `.env`.
-
----
-
-## Setup, Testing & Deployment
-
-### 1. Configure Environment
-Copy `.env.example` to `.env` (never commit `.env`):
-```bash
-cp .env.example .env
-```
-Populate `PRIVATE_KEY` and `ORACLE_PRIVATE_KEY` with Avalanche Fuji testnet keys.
-
-### 2. Install & Run Automated Security Tests
-```bash
-npm install
-npm test
-```
-Tests verify ERC-721 compliance, soulbound transfer restrictions, 4x solvency reservation, ECDSA signature & replay protection, reentrancy resistance (`ReentrantAttacker`), policy expiration liquidity release, emergency pause, and weather risk analysis.
-
-### 3. Deploy Contracts to Avalanche Fuji
-```bash
-node scripts/deploy.mjs
-```
-Compiles `AvaShieldCertificate.sol` and `AvaShieldV2.sol` via `solc`, deploys and links both contracts, seeds the risk pool, and updates `src/contractConfig.js`, `.env`, `Footer.jsx`, and this README.
+## Live Deployed Contracts (Avalanche Fuji Testnet)
 
 <!-- DEPLOYED_CONTRACT_START -->
 ## Deployed Contracts (Avalanche Fuji Testnet)
 
 - **AvaShieldV2 Risk Pool:** `0xe0096a1E8d1527D5031B6C156974C4BC337d8351` ([Snowtrace](https://testnet.snowtrace.io/address/0xe0096a1E8d1527D5031B6C156974C4BC337d8351))
 - **AvaShieldCertificate (ERC-721 NFT):** `0x30Ed30514aDd393e134129D2B8D685D6A491bA4D` ([Snowtrace](https://testnet.snowtrace.io/address/0x30Ed30514aDd393e134129D2B8D685D6A491bA4D))
-- **Authorized Oracle Signer:** `0x788E54a6669E0c5341c4d825dE3336efd740a79F`
+- **Authorized Oracle Signer (`ORACLE_ROLE`):** `0x788E54a6669E0c5341c4d825dE3336efd740a79F`
+- **Legacy V1 Reference (`AvaShield.sol`, Deprecated):** `0x5626838154fC39F182FE8B5C4346944F7312d41D` (archived — unused in production)
 <!-- DEPLOYED_CONTRACT_END -->
-
-### 4. Run Locally / Build for Production
-```bash
-npm run lint
-npm run build
-npm run dev
-```
 
 ---
 
-## Judge Demonstration Guide (60 Seconds)
+## Why AvaShield? Problem, Parametric Model & Blockchain Value
 
-1. Open **Overview** to review the mission, protocol metrics, and live regional risk hubs.
-2. Open **Marketplace**, connect MetaMask on Avalanche Fuji (`0xA869`), detect GPS or pick a preset, and click **Purchase Policy & Mint NFT** (`0.02 AVAX` → `0.08 AVAX` 4x cover).
-3. Open **Dashboard & NFTs** → inspect your active policy and view your soulbound **Policy NFT** (`Token #1`, Base64 JSON/SVG metadata, Snowtrace link).
-4. Click **Simulate Controlled Climate Event (+10)** to request an oracle-signed testnet attestation from `/api/oracle-attest` and execute `claimWithAttestation` on Fuji → observe the `4x` AVAX payout, **Claim Receipt NFT** mint, and Snowtrace verification link.
-5. Visit **Weather & Pool** and **Security & Docs** to review observed vs. forecast separation, pool reserved liabilities, and security controls.
+1. **The Protection Gap:** Vulnerable farmers and outdoor workers face immediate livelihood shocks from >40°C heatwaves and flash floods, yet traditional indemnity insurance takes **60–180 days**, charges high physical-adjuster overhead, and hides reserve adequacy behind opaque balance sheets.
+2. **Why Parametric Triggers:** Settlements trigger solely on objective meteorological indices (`Heat >= 35°C` or `Rainfall >= 30mm`), removing subjective damage claims and enabling rapid payouts.
+3. **Why Blockchain & Avalanche:** `AvaShieldV2` locks **100% of covered payouts** in public smart contract reserves (`totalReservedLiability`) before policy issuance, executes deterministic owner-only payouts with <2s Avalanche finality, and eliminates manual insurer denial.
+
+---
+
+## Architecture & User Journey Diagrams
+
+### Platform Architecture
+```mermaid
+flowchart LR
+  UI["React 19 + Vite UI<br/>(Home · Climate Intel · Protect Yourself · Dashboard · Risk Pool · Transparency · Judge Guide)"]
+  MM["MetaMask / Core<br/>(EIP-6963 · Fuji 43113)"]
+  OM["Open-Meteo API<br/>(UTC Telemetry & Forecasts)"]
+  API["Backend Oracle & Pin API<br/>(/api/oracle-attest · /api/pin-metadata)<br/>16KB Limit · Rate Limit · EIP-191 Caller Auth"]
+  V2["AvaShieldV2 Pool<br/>(2.5x/4.0x Tiers · 80%/90% Caps · ECDSA)"]
+  NFT["AvaShieldCertificate ERC-721<br/>(Soulbound Policy & Claim Receipt NFTs)"]
+
+  UI --> OM
+  UI --> MM
+  MM --> V2
+  MM -->|Caller Sig| API
+  API -->|Check Policy & Replay| V2
+  API -->|Verify UTC Reading| OM
+  V2 --> NFT
+```
+
+### Policyholder Lifecycle
+```mermaid
+flowchart LR
+  S1["1. Climate Monitoring<br/>Inspect Open-Meteo UTC<br/>observations or live GPS"] --> S2["2. Buy Policy & Policy NFT<br/>Lock AVAX premium -> reserve 2.5x/4.0x<br/>Mint Soulbound Policy NFT"]
+  S2 --> S3["3. Backend Oracle Verify<br/>Holder signs auth challenge -> Oracle verifies<br/>active policy, site coords & UTC breach"] --> S4["4. Payout & Receipt NFT<br/>claimWithAttestation sends AVAX<br/>Mint Claim Receipt ERC-721"]
+```
+
+For deep contract specs, actuarial equations, oracle/NFT internals, 2-minute pitch, 5-minute judge script, business model, and competitive analysis, see **[docs/JUDGING_AND_ARCHITECTURE.md](./docs/JUDGING_AND_ARCHITECTURE.md)**.
+
+---
+
+## Core Technical Design
+
+| Layer | Implementation Details |
+| :--- | :--- |
+| **Smart Contracts** (`contracts/AvaShieldV2.sol`, `AvaShieldCertificate.sol`) | Solidity `^0.8.20` + OpenZeppelin `5.0.2` (`AccessControl`, `Pausable`, `ReentrancyGuard`, `ECDSA`, `ERC721`). Enforces floors (`35°C` heat / `30mm` rain), tiered cover (`2.5x` moderate, `4.0x` tail at `>=40°C` / `>=50mm`), `80%` single-policy exposure cap, `90%` pool utilization cap, `msg.sender == policy.holder` claims, expiry release, and on-chain `_isSafeText` SVG/JSON sanitization. |
+| **Backend Oracle & Security** (`lib/oracleService.mjs`, `lib/apiSecurity.mjs`, `api/oracle-attest.js`) | Enforces `16KB` payload caps (`413`), sliding-window IP rate limits (`429`), EIP-191 caller signature verification matching `policy.holder` (`401`), coordinate drift check (`<= 0.5°`), UTC freshness (`<= 3600s`), strict `ORACLE_PRIVATE_KEY` isolation, and fail-closed `ALLOW_TEST_SIMULATION === "true"` control (`isSimulated` stamped on-chain). |
+| **Soulbound ERC-721 Ecosystem** (`contracts/AvaShieldCertificate.sol`, `api/pin-metadata.js`) | Non-transferable Policy Certificate & Claim Receipt NFTs (blocks transfer/approval), non-bypass claim invariant, zero PII Base64 SVG+JSON `tokenURI` reflecting live `getPolicyStatus`, plus optional caller-authenticated Pinata IPFS pinning (`PINATA_JWT`) with PII & prototype-pollution stripping. |
+| **Frontend & Multi-Wallet UX** (`src/App.jsx`, `src/components/*`) | EIP-6963 MetaMask preference + Core fallback, wrong-network detection & Fuji switch, transaction concurrency lock (`txLockRef`), live weather vs forecast boundary, **LIVE TESTNET** vs **CONTROLLED SIM (Sandbox)** separation, and a built-in **Judge Guide**. |
+
+---
+
+## Setup, Testing & Deployment Instructions
+
+### 1. Environment Configuration
+```bash
+cp .env.example .env
+```
+Configure `.env` (never commit `.env`):
+- `PRIVATE_KEY`: Deployer / admin key for Fuji contract deployment.
+- `ORACLE_PRIVATE_KEY`: Dedicated oracle signing key (must remain server-side only).
+- `ALLOW_TEST_SIMULATION`: Set `"true"` for Fuji judge evaluations of `mode: "simulate"` (fails closed with `403` when unset or `"false"`).
+- `PINATA_JWT` *(optional)*: Enables IPFS pinning via `/api/pin-metadata`; otherwise verifiable on-chain Base64 `tokenURI` is used automatically.
+
+### 2. Install Dependencies & Run Verification Suite
+```bash
+npm install
+npm run lint
+npm run build
+npm test
+```
+- `npm run lint`: Runs `oxlint` across all JS/JSX/MJS modules.
+- `npm run build`: Builds the production Vite client bundle (`dist/`).
+- `npm test`: Compiles contracts via `solc` (`viaIR: true`) and executes 11 Ganache EVM + API security + Open-Meteo integration tests (`tests/avashield.test.mjs`).
+
+### 3. Deploy Contracts to Avalanche Fuji
+```bash
+node scripts/deploy.mjs
+```
+Deploys & links `AvaShieldCertificate` + `AvaShieldV2`, seeds initial pool liquidity, and updates `src/contractConfig.js`, `.env`, `src/components/Footer.jsx`, and `README.md`.
+
+### 4. Local Run & Judge Walkthrough (exact UI flow)
+```bash
+npm run dev
+```
+1. Open **`Home`** -> review mission, live Fuji pool reserves, and open **`Judge Guide`** in the header for the interactive 5-minute evaluation checklist (`LIVE TESTNET` vs `CONTROLLED SIM`).
+2. Open **`Climate Intel`** -> inspect real Open-Meteo UTC observations vs 5-day NWP forecasts or click **Detect Live GPS**.
+3. Open **`Protect Yourself`** -> connect MetaMask on **Avalanche Fuji (`43113`)** (or toggle **`Sandbox`** if testing without test AVAX), select a plan, review policy exclusions, and click **Purchase Policy & Mint NFT**.
+4. Open **`Dashboard`** -> verify Policy Status, Claim Eligibility Conditions, click **Claim via Live Oracle** (or **TEST SIMULATION (+10 °C / mm)** when calm weather holds), confirm wallet authorization + Fuji payout tx, and inspect both NFTs under **NFT Certificates**.
+5. Open **`Risk Pool`** & **`Transparency`** -> verify live reserved liability, decoded Fuji event logs, security controls, and contract links.
+
+### Hosting Note (Vercel vs Static Hosting)
+- **Full Stack (`/api/oracle-attest` + `/api/pin-metadata`):** Requires Node runtime via **Vercel** (`api/*.js`) or `npm run dev` (`vite.config.js` middleware).
+- **GitHub Pages (`.github/workflows/deploy.yml`):** Serves static frontend assets only and cannot sign server-side oracle attestations (`Static hosting without serverless functions cannot sign attestations`).
+
+---
+
+## Honest Limitations & Roadmap
+
+- **Current Testnet Constraints:** Single `ORACLE_ROLE` ECDSA signer; single Open-Meteo weather provider; AVAX-denominated testnet liquidity; in-memory sliding-window API rate limits (per serverless instance); single deployer EOA admin on testnet.
+- **Future Roadmap (Not Yet Implemented):** Chainlink Functions DON quorum + multi-source NOAA/ECMWF/station medianization, USDC reserve vaults & LP yield tranches, Safe multisig governance, Redis/WAF distributed rate limiting, ERC-4337 gasless onboarding, and external independent smart contract audit prior to mainnet launch.
