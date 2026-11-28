@@ -293,7 +293,11 @@ contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
         uint256 _durationSeconds
     ) external payable nonReentrant whenNotPaused returns (uint256 policyId) {
         if (msg.value < MIN_PREMIUM || msg.value > MAX_PREMIUM) revert InvalidAmount();
-        if (bytes(_city).length == 0 || bytes(_hazardType).length == 0 || _threshold == 0) {
+        if (
+            !_isSafeText(_city, 64) ||
+            !_isSafeText(_hazardType, 48) ||
+            _threshold == 0
+        ) {
             revert InvalidParameters();
         }
         if (_durationSeconds < MIN_DURATION || _durationSeconds > MAX_DURATION) {
@@ -561,6 +565,19 @@ contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
             result[i] = policies[ids[i]];
         }
         return result;
+    }
+
+    function _isSafeText(string memory _str, uint256 _maxLen) private pure returns (bool) {
+        bytes memory b = bytes(_str);
+        if (b.length == 0 || b.length > _maxLen) return false;
+        for (uint256 i = 0; i < b.length; i++) {
+            uint8 ch = uint8(b[i]);
+            if (ch < 0x20 || ch == 0x7f) return false;
+            if (ch == 0x22 || ch == 0x5c || ch == 0x3c || ch == 0x3e || ch == 0x26) {
+                return false;
+            }
+        }
+        return true;
     }
 
     function _isRainHazard(string memory _hazardType) private pure returns (bool) {

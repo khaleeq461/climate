@@ -1,5 +1,5 @@
-export const CONTRACT_ADDRESS = "0xf6665cE81C3476BE5A05793758Ca381f76dbB276";
-export const CERTIFICATE_CONTRACT_ADDRESS = "0xB318b3c537FDD89D79AaA1B08Af80A30Ee62446e";
+export const CONTRACT_ADDRESS = "0xe0096a1E8d1527D5031B6C156974C4BC337d8351";
+export const CERTIFICATE_CONTRACT_ADDRESS = "0x30Ed30514aDd393e134129D2B8D685D6A491bA4D";
 export const ORACLE_SIGNER_ADDRESS = "0x788E54a6669E0c5341c4d825dE3336efd740a79F";
 export const LEGACY_V1_CONTRACT_ADDRESS = "0x5626838154fC39F182FE8B5C4346944F7312d41D";
 
@@ -1780,6 +1780,11 @@ export const CERTIFICATE_ABI = [
       }
     ],
     "name": "StringsInsufficientHexLength",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "UnsafeMetadataCharacters",
     "type": "error"
   },
   {

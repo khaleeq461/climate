@@ -69,8 +69,8 @@ Compiles `AvaShieldCertificate.sol` and `AvaShieldV2.sol` via `solc`, deploys an
 <!-- DEPLOYED_CONTRACT_START -->
 ## Deployed Contracts (Avalanche Fuji Testnet)
 
-- **AvaShieldV2 Risk Pool:** `0xf6665cE81C3476BE5A05793758Ca381f76dbB276` ([Snowtrace](https://testnet.snowtrace.io/address/0xf6665cE81C3476BE5A05793758Ca381f76dbB276))
-- **AvaShieldCertificate (ERC-721 NFT):** `0xB318b3c537FDD89D79AaA1B08Af80A30Ee62446e` ([Snowtrace](https://testnet.snowtrace.io/address/0xB318b3c537FDD89D79AaA1B08Af80A30Ee62446e))
+- **AvaShieldV2 Risk Pool:** `0xe0096a1E8d1527D5031B6C156974C4BC337d8351` ([Snowtrace](https://testnet.snowtrace.io/address/0xe0096a1E8d1527D5031B6C156974C4BC337d8351))
+- **AvaShieldCertificate (ERC-721 NFT):** `0x30Ed30514aDd393e134129D2B8D685D6A491bA4D` ([Snowtrace](https://testnet.snowtrace.io/address/0x30Ed30514aDd393e134129D2B8D685D6A491bA4D))
 - **Authorized Oracle Signer:** `0x788E54a6669E0c5341c4d825dE3336efd740a79F`
 <!-- DEPLOYED_CONTRACT_END -->
 

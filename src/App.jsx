@@ -198,6 +198,7 @@ export default function App() {
 
   const activeProviderRef = useRef(null);
   const metamaskProviderRef = useRef(null);
+  const txLockRef = useRef(false);
 
   // Interactive Demo Sandbox state
   const [sandboxMode, setSandboxMode] = useState(false);
@@ -957,82 +958,92 @@ export default function App() {
     valueWei = 0n,
     actionLabel = "Contract Transaction"
   ) => {
-    if (!isContractConfigured) {
+    if (txLockRef.current) {
       throw new Error(
-        "AvaShieldV2 contract address is not configured. Deploy contracts or enable Sandbox."
+        "Another blockchain transaction is already pending confirmation. Please wait."
       );
     }
-    const { provider: injected } = resolveInjectedProvider();
-    if (!injected) {
-      throw new Error("MetaMask or Core Wallet is not installed.");
-    }
-
-    let activeAccount = account;
-    if (!activeAccount) {
-      const accounts = await injected.request({
-        method: "eth_requestAccounts",
-      });
-      activeAccount = accounts[0];
-      if (!activeAccount) {
-        throw new Error("No wallet account authorized.");
+    txLockRef.current = true;
+    try {
+      if (!isContractConfigured) {
+        throw new Error(
+          "AvaShieldV2 contract address is not configured. Deploy contracts or enable Sandbox."
+        );
       }
-      setAccount(activeAccount);
-    }
+      const { provider: injected } = resolveInjectedProvider();
+      if (!injected) {
+        throw new Error("MetaMask or Core Wallet is not installed.");
+      }
 
-    await switchToFuji(injected);
-    const provider = new ethers.BrowserProvider(injected);
-    const signer = await provider.getSigner();
-    const signerAddress = await signer.getAddress();
+      let activeAccount = account;
+      if (!activeAccount) {
+        const accounts = await injected.request({
+          method: "eth_requestAccounts",
+        });
+        activeAccount = accounts[0];
+        if (!activeAccount) {
+          throw new Error("No wallet account authorized.");
+        }
+        setAccount(activeAccount);
+      }
 
-    const contractInterface = new ethers.Interface(CONTRACT_ABI);
-    const data = contractInterface.encodeFunctionData(methodName, args);
+      await switchToFuji(injected);
+      const provider = new ethers.BrowserProvider(injected);
+      const signer = await provider.getSigner();
+      const signerAddress = await signer.getAddress();
 
-    const { gasLimit } = await queryFujiWithFallback(async (readProvider) => {
-      const readContract = new ethers.Contract(
-        CONTRACT_ADDRESS,
-        CONTRACT_ABI,
-        readProvider
-      );
-      const estimated = await readContract[methodName].estimateGas(...args, {
-        from: signerAddress,
-        value: valueWei,
+      const contractInterface = new ethers.Interface(CONTRACT_ABI);
+      const data = contractInterface.encodeFunctionData(methodName, args);
+
+      const { gasLimit } = await queryFujiWithFallback(async (readProvider) => {
+        const readContract = new ethers.Contract(
+          CONTRACT_ADDRESS,
+          CONTRACT_ABI,
+          readProvider
+        );
+        const estimated = await readContract[methodName].estimateGas(...args, {
+          from: signerAddress,
+          value: valueWei,
+        });
+        return {
+          gasLimit: (estimated * 130n) / 100n,
+        };
       });
-      return {
-        gasLimit: (estimated * 130n) / 100n,
+
+      const txParams = {
+        from: signerAddress,
+        to: CONTRACT_ADDRESS,
+        data,
+        gas: ethers.toBeHex(gasLimit),
       };
-    });
+      if (valueWei > 0n) {
+        txParams.value = ethers.toBeHex(valueWei);
+      }
 
-    const txParams = {
-      from: signerAddress,
-      to: CONTRACT_ADDRESS,
-      data,
-      gas: ethers.toBeHex(gasLimit),
-    };
-    if (valueWei > 0n) {
-      txParams.value = ethers.toBeHex(valueWei);
+      const txHash = await injected.request({
+        method: "eth_sendTransaction",
+        params: [txParams],
+      });
+
+      showToast({
+        type: "pending",
+        title: `${actionLabel} Broadcast to Fuji`,
+        message:
+          "Waiting for Avalanche Fuji block confirmation before updating state...",
+        txHash,
+      });
+
+      const receipt = await queryFujiWithFallback((readProvider) =>
+        readProvider.waitForTransaction(txHash, 1, 60000)
+      );
+      if (!receipt || receipt.status === 0) {
+        throw new Error("Transaction reverted on Avalanche Fuji.");
+      }
+
+      return { hash: txHash, receipt };
+    } finally {
+      txLockRef.current = false;
     }
-
-    const txHash = await injected.request({
-      method: "eth_sendTransaction",
-      params: [txParams],
-    });
-
-    showToast({
-      type: "pending",
-      title: `${actionLabel} Broadcast to Fuji`,
-      message:
-        "Waiting for Avalanche Fuji block confirmation before updating state...",
-      txHash,
-    });
-
-    const receipt = await queryFujiWithFallback((readProvider) =>
-      readProvider.waitForTransaction(txHash, 1, 60000)
-    );
-    if (!receipt || receipt.status === 0) {
-      throw new Error("Transaction reverted on Avalanche Fuji.");
-    }
-
-    return { hash: txHash, receipt };
   };
 
   const handleToggleSandbox = () => {
@@ -1353,6 +1364,32 @@ export default function App() {
         return;
       }
 
+      const { provider: injected } = resolveInjectedProvider();
+      if (!injected) {
+        throw new Error("MetaMask or Core Wallet is required to sign oracle claim request.");
+      }
+      let activeAccount = account;
+      if (!activeAccount) {
+        const accounts = await injected.request({ method: "eth_requestAccounts" });
+        activeAccount = accounts[0];
+        if (!activeAccount) {
+          throw new Error("No wallet account authorized.");
+        }
+        setAccount(activeAccount);
+      }
+      await switchToFuji(injected);
+      const web3Provider = new ethers.BrowserProvider(injected);
+      const authSigner = await web3Provider.getSigner();
+      const authTimestamp = Math.floor(Date.now() / 1000);
+      const authMessage = `AvaShield Oracle Claim Authorization\nPolicy ID: ${policy.id}\nMode: ${mode}\nTimestamp: ${authTimestamp}`;
+
+      showToast({
+        type: "pending",
+        title: `Sign Authorization for Policy #${policy.id}`,
+        message: "Confirm caller signature in MetaMask to verify policy ownership...",
+      });
+      const authSignature = await authSigner.signMessage(authMessage);
+
       showToast({
         type: "pending",
         title:
@@ -1373,6 +1410,8 @@ export default function App() {
             mode === "simulate" ? Number(policy.threshold) + 10 : undefined,
           lat: cityObj?.lat,
           lon: cityObj?.lon,
+          authTimestamp,
+          authSignature,
         }),
       });
 
@@ -1495,10 +1534,26 @@ export default function App() {
         ],
       };
 
+      let authTimestamp;
+      let authSignature;
+      const { provider: injectedForPin } = resolveInjectedProvider();
+      if (injectedForPin && account) {
+        await switchToFuji(injectedForPin);
+        const pinProvider = new ethers.BrowserProvider(injectedForPin);
+        const pinSigner = await pinProvider.getSigner();
+        authTimestamp = Math.floor(Date.now() / 1000);
+        const pinMsg = `AvaShield Metadata Pin Authorization\nToken ID: ${tokenId}\nTimestamp: ${authTimestamp}`;
+        authSignature = await pinSigner.signMessage(pinMsg);
+      }
+
       const res = await fetch("/api/pin-metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          tokenId,
+          authTimestamp,
+          authSignature,
+          requireAuth: Boolean(authSignature),
           name: `AvaShield-Cert-${tokenId}`,
           metadata: safeMetadata,
         }),

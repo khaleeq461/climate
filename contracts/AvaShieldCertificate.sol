@@ -66,6 +66,7 @@ contract AvaShieldCertificate is ERC721, AccessControl {
     error NonexistentToken();
     error SoulboundCertificateNonTransferable();
     error DuplicateCertificate();
+    error UnsafeMetadataCharacters();
 
     constructor() ERC721("AvaShield Climate Certificate", "AVACERT") {
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
@@ -87,6 +88,9 @@ contract AvaShieldCertificate is ERC721, AccessControl {
         string calldata _ipfsUri
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (_ownerOf(_tokenId) == address(0)) revert NonexistentToken();
+        if (!_isSafeText(_ipfsUri, 256) || !_hasValidUriPrefix(_ipfsUri)) {
+            revert UnsafeMetadataCharacters();
+        }
         ipfsTokenURIs[_tokenId] = _ipfsUri;
         emit IpfsUriUpdated(_tokenId, _ipfsUri);
     }
@@ -103,6 +107,9 @@ contract AvaShieldCertificate is ERC721, AccessControl {
     ) external onlyRole(POOL_ROLE) returns (uint256 tokenId) {
         if (_recipient == address(0)) revert ZeroAddress();
         if (policyCertTokenId[_policyId] != 0) revert DuplicateCertificate();
+        if (!_isSafeText(_city, 64) || !_isSafeText(_hazardType, 48)) {
+            revert UnsafeMetadataCharacters();
+        }
 
         tokenId = _nextTokenId++;
         policyCertTokenId[_policyId] = tokenId;
@@ -150,6 +157,9 @@ contract AvaShieldCertificate is ERC721, AccessControl {
     ) external onlyRole(POOL_ROLE) returns (uint256 tokenId) {
         if (_recipient == address(0)) revert ZeroAddress();
         if (claimReceiptTokenId[_policyId] != 0) revert DuplicateCertificate();
+        if (!_isSafeText(_city, 64) || !_isSafeText(_hazardType, 48)) {
+            revert UnsafeMetadataCharacters();
+        }
 
         tokenId = _nextTokenId++;
         claimReceiptTokenId[_policyId] = tokenId;
@@ -400,5 +410,50 @@ contract AvaShieldCertificate is ERC721, AccessControl {
         string memory kind
     ) private view returns (string memory) {
         return string(abi.encodePacked(_buildCoreAttributes(d, kind), _buildDetailAttributes(d)));
+    }
+
+    function _isSafeText(string memory _str, uint256 _maxLen) private pure returns (bool) {
+        bytes memory b = bytes(_str);
+        if (b.length == 0 || b.length > _maxLen) return false;
+        for (uint256 i = 0; i < b.length; i++) {
+            uint8 ch = uint8(b[i]);
+            if (ch < 0x20 || ch == 0x7f) return false;
+            if (ch == 0x22 || ch == 0x5c || ch == 0x3c || ch == 0x3e || ch == 0x26) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function _hasValidUriPrefix(string memory _uri) private pure returns (bool) {
+        bytes memory b = bytes(_uri);
+        if (b.length >= 7) {
+            if (
+                b[0] == "i" &&
+                b[1] == "p" &&
+                b[2] == "f" &&
+                b[3] == "s" &&
+                b[4] == ":" &&
+                b[5] == "/" &&
+                b[6] == "/"
+            ) {
+                return true;
+            }
+        }
+        if (b.length >= 8) {
+            if (
+                b[0] == "h" &&
+                b[1] == "t" &&
+                b[2] == "t" &&
+                b[3] == "p" &&
+                b[4] == "s" &&
+                b[5] == ":" &&
+                b[6] == "/" &&
+                b[7] == "/"
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 }

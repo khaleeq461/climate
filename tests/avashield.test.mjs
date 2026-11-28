@@ -16,6 +16,8 @@ import {
 } from "../src/utils/weatherAnalyzer.js";
 import { PAKISTAN_CITIES } from "../src/constants/climateData.js";
 import pinMetadataHandler from "../api/pin-metadata.js";
+import oracleAttestHandler from "../api/oracle-attest.js";
+import { resetRateLimitsForTest } from "../lib/apiSecurity.mjs";
 
 const ONE_DAY = 86400;
 
@@ -632,13 +634,14 @@ test("8. End-to-end backend oracle pipeline: timestamp/threshold checks -> signe
       (err) => err.statusCode === 422 && err.details.observedValue === 36.2
     );
 
-    // D) Controlled simulation mode explicitly marks TEST_SIMULATION
+    // D) Controlled simulation mode explicitly marks TEST_SIMULATION (requires explicit allowSimulation opt-in)
     const simAtt = await generateOracleAttestationPayload({
       policyId: 1,
       mode: "simulate",
       simulatedObservedValue: 50,
       contractAddress: ctx.poolAddress,
       oraclePrivateKey: ctx.oracleWallet.privateKey,
+      allowSimulation: true,
       rpcQueryFn,
       nowFn: () => nowTs,
     });
@@ -890,6 +893,314 @@ test("10. ERC-721 Policy & Claim Receipt NFT ecosystem, zero PII metadata, non-t
     );
     assert.equal(statusOut, 200);
     assert.equal(bodyOut.privacyChecked, true);
+  } finally {
+    await ctx.gProvider.disconnect();
+  }
+});
+
+test("11. Adversarial security & QA regression tests (SVG XSS guard, fail-closed simulation, API auth, body limits, rate limiting, error redaction)", async () => {
+  resetRateLimitsForTest();
+  const ctx = await setupEvm();
+  try {
+    await (await ctx.pool.fundPool({ value: ethers.parseEther("1.0") })).wait();
+    const user1Addr = await ctx.user1.getAddress();
+
+    const holderWallet = ethers.Wallet.createRandom().connect(ctx.provider);
+    const attackerWallet = ethers.Wallet.createRandom();
+    await (
+      await ctx.owner.sendTransaction({
+        to: holderWallet.address,
+        value: ethers.parseEther("1.0"),
+      })
+    ).wait();
+
+    // A) SVG/JSON metadata injection blocked on-chain while safe UTF-8 degree symbol passes
+    await expectRevert(
+      ctx.pool
+        .connect(ctx.user1)
+        .buyPolicy('Lahore"><script>alert(1)</script>', "Extreme Heat (°C)", 42n, 7 * ONE_DAY, {
+          value: ethers.parseEther("0.1"),
+        }),
+      "SVG/JSON quote & angle-bracket injection"
+    );
+    await expectRevert(
+      ctx.pool
+        .connect(ctx.user1)
+        .buyPolicy("Karachi\\inject", "Heavy Rainfall (mm)", 50n, 7 * ONE_DAY, {
+          value: ethers.parseEther("0.1"),
+        }),
+      "Backslash escape injection"
+    );
+
+    const POOL_ROLE = await ctx.cert.POOL_ROLE();
+    await (await ctx.cert.grantRole(POOL_ROLE, await ctx.owner.getAddress())).wait();
+    await expectRevert(
+      ctx.cert.mintPolicyCertificate(
+        user1Addr,
+        99n,
+        "Multan",
+        'Flood & "XSS"',
+        50n,
+        ethers.parseEther("0.4"),
+        1000n,
+        2000n
+      ),
+      "Direct certificate hazard XSS injection"
+    );
+
+    // Legitimate UTF-8 degree symbol succeeds
+    await (
+      await ctx.pool
+        .connect(holderWallet)
+        .buyPolicy("Multan", "Extreme Heat (°C)", 42n, 7 * ONE_DAY, {
+          value: ethers.parseEther("0.1"),
+        })
+    ).wait();
+
+    // Unsafe IPFS URI prefix rejected; valid ipfs:// prefix accepted by admin
+    await expectRevert(
+      ctx.cert.setIpfsTokenURI(1n, "javascript:alert(1)"),
+      "Disallowed javascript: tokenURI scheme"
+    );
+    const sampleIpfsUri = "ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG";
+    await (await ctx.cert.setIpfsTokenURI(1n, sampleIpfsUri)).wait();
+    assert.equal(await ctx.cert.tokenURI(1n), sampleIpfsUri);
+
+    // B) Fail-closed simulation default & strict mode/value input validation
+    const latestBlock = await ctx.provider.getBlock("latest");
+    const nowTs = Number(latestBlock.timestamp);
+    const rpcQueryFn = async (fn) => fn(ctx.provider);
+
+    const prevAllowSim = process.env.ALLOW_TEST_SIMULATION;
+    const prevPrivKey = process.env.PRIVATE_KEY;
+    delete process.env.ALLOW_TEST_SIMULATION;
+    process.env.PRIVATE_KEY = "0x" + "1".repeat(64);
+    try {
+      // Must NOT fall back to PRIVATE_KEY when ORACLE_PRIVATE_KEY is unset
+      await assert.rejects(
+        () =>
+          generateOracleAttestationPayload({
+            policyId: 1,
+            mode: "live",
+            contractAddress: ctx.poolAddress,
+            rpcQueryFn,
+            nowFn: () => nowTs,
+          }),
+        (err) => err.statusCode === 503
+      );
+
+      // Must fail-closed on simulate when ALLOW_TEST_SIMULATION is unset
+      await assert.rejects(
+        () =>
+          generateOracleAttestationPayload({
+            policyId: 1,
+            mode: "simulate",
+            simulatedObservedValue: 50,
+            contractAddress: ctx.poolAddress,
+            oraclePrivateKey: ctx.oracleWallet.privateKey,
+            rpcQueryFn,
+            nowFn: () => nowTs,
+          }),
+        (err) => err.statusCode === 403
+      );
+    } finally {
+      if (prevAllowSim !== undefined) process.env.ALLOW_TEST_SIMULATION = prevAllowSim;
+      else delete process.env.ALLOW_TEST_SIMULATION;
+      if (prevPrivKey !== undefined) process.env.PRIVATE_KEY = prevPrivKey;
+      else delete process.env.PRIVATE_KEY;
+    }
+
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "malicious",
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+        }),
+      (err) => err.statusCode === 400
+    );
+
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "simulate",
+          simulatedObservedValue: 99999,
+          allowSimulation: true,
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+        }),
+      (err) => err.statusCode === 400
+    );
+
+    // C) Caller signature enforcement (requireAuth: true) stops third parties
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "simulate",
+          allowSimulation: true,
+          requireAuth: true,
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+        }),
+      (err) => err.statusCode === 401
+    );
+
+    const attackerMsg = `AvaShield Oracle Claim Authorization\nPolicy ID: 1\nMode: simulate\nTimestamp: ${nowTs}`;
+    const attackerSig = await attackerWallet.signMessage(attackerMsg);
+    await assert.rejects(
+      () =>
+        generateOracleAttestationPayload({
+          policyId: 1,
+          mode: "simulate",
+          allowSimulation: true,
+          requireAuth: true,
+          authTimestamp: nowTs,
+          authSignature: attackerSig,
+          contractAddress: ctx.poolAddress,
+          oraclePrivateKey: ctx.oracleWallet.privateKey,
+          rpcQueryFn,
+          nowFn: () => nowTs,
+        }),
+      (err) => err.statusCode === 401
+    );
+
+    const ownerSig = await holderWallet.signMessage(attackerMsg);
+    const authorizedAtt = await generateOracleAttestationPayload({
+      policyId: 1,
+      mode: "simulate",
+      simulatedObservedValue: 48,
+      allowSimulation: true,
+      requireAuth: true,
+      authTimestamp: nowTs,
+      authSignature: ownerSig,
+      contractAddress: ctx.poolAddress,
+      oraclePrivateKey: ctx.oracleWallet.privateKey,
+      rpcQueryFn,
+      nowFn: () => nowTs,
+    });
+    assert.equal(authorizedAtt.observedValue, 48);
+
+    // D) pinMetadataHandler auth + prototype pollution + size limit + HTTP error handling
+    let statusOut = 0;
+    let bodyOut = null;
+    const mockRes = {
+      status(code) {
+        statusOut = code;
+        return {
+          json(data) {
+            bodyOut = data;
+          },
+        };
+      },
+    };
+
+    const pinMsg = `AvaShield Metadata Pin Authorization\nToken ID: 1\nTimestamp: ${nowTs}`;
+    const attackerPinSig = await attackerWallet.signMessage(pinMsg);
+    await pinMetadataHandler(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": "10.0.0.1" },
+        body: {
+          tokenId: 1,
+          authTimestamp: nowTs,
+          authSignature: attackerPinSig,
+          requireAuth: true,
+          metadata: { name: "Cert #1" },
+        },
+      },
+      mockRes,
+      { resolveOwnerFn: (id) => ctx.cert.ownerOf(BigInt(id)) }
+    );
+    assert.equal(statusOut, 401);
+
+    await pinMetadataHandler(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": "10.0.0.2" },
+        body: JSON.parse('{"metadata":{"__proto__":{"polluted":true}}}'),
+      },
+      mockRes
+    );
+    assert.equal(statusOut, 400);
+
+    await pinMetadataHandler(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": "10.0.0.3" },
+        body: { metadata: { blob: "x".repeat(20 * 1024) } },
+      },
+      mockRes
+    );
+    assert.equal(statusOut, 413);
+
+    // E) oracleAttestHandler enforces auth (401), body limit (413), rate limit (429), and redacted 500
+    resetRateLimitsForTest();
+    await oracleAttestHandler(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": "10.0.0.4" },
+        body: { blob: "x".repeat(20 * 1024) },
+      },
+      mockRes
+    );
+    assert.equal(statusOut, 413);
+
+    // Exhaust 20/min window on single IP -> 21st returns 429
+    const prevOracleEnv = process.env.ORACLE_PRIVATE_KEY;
+    delete process.env.ORACLE_PRIVATE_KEY;
+    try {
+      for (let i = 0; i < 20; i++) {
+        await oracleAttestHandler(
+          {
+            method: "POST",
+            headers: { "x-forwarded-for": "192.0.2.55" },
+            body: { policyId: 1 },
+          },
+          mockRes
+        );
+        assert.equal(statusOut, 503);
+        assert.equal(JSON.stringify(bodyOut).includes("stack"), false);
+      }
+      await oracleAttestHandler(
+        {
+          method: "POST",
+          headers: { "x-forwarded-for": "192.0.2.55" },
+          body: { policyId: 1 },
+        },
+        mockRes
+      );
+      assert.equal(statusOut, 429);
+
+      // Internal unhandled crash must return sanitized 500 with zero secret/stack leakage
+      await oracleAttestHandler(
+        {
+          method: "GET",
+          headers: { "x-forwarded-for": "192.0.2.99" },
+        },
+        mockRes,
+        {
+          getHealthFn: async () => {
+            throw new Error("Unhandled crash: PRIVATE_KEY=0xdeadbeefsecret");
+          },
+        }
+      );
+      assert.equal(statusOut, 500);
+      assert.equal(JSON.stringify(bodyOut).includes("PRIVATE_KEY"), false);
+      assert.equal(JSON.stringify(bodyOut).includes("deadbeefsecret"), false);
+    } finally {
+      if (prevOracleEnv !== undefined) process.env.ORACLE_PRIVATE_KEY = prevOracleEnv;
+      else delete process.env.ORACLE_PRIVATE_KEY;
+      resetRateLimitsForTest();
+    }
   } finally {
     await ctx.gProvider.disconnect();
   }

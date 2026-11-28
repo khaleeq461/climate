@@ -6,9 +6,9 @@ import {
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const SNOWTRACE_ADDRESS_URL =
-  "https://testnet.snowtrace.io/address/0xf6665cE81C3476BE5A05793758Ca381f76dbB276";
+  "https://testnet.snowtrace.io/address/0xe0096a1E8d1527D5031B6C156974C4BC337d8351";
 const SNOWTRACE_CERT_URL =
-  "https://testnet.snowtrace.io/address/0xB318b3c537FDD89D79AaA1B08Af80A30Ee62446e";
+  "https://testnet.snowtrace.io/address/0x30Ed30514aDd393e134129D2B8D685D6A491bA4D";
 
 export default function Footer() {
   const isDeployed =

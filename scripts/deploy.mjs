@@ -133,7 +133,7 @@ function updateReadme({ poolAddress, certAddress, oracleAddress }) {
 
 async function main() {
   const privateKey = process.env.PRIVATE_KEY?.trim();
-  const oracleKey = (process.env.ORACLE_PRIVATE_KEY || privateKey)?.trim();
+  const oracleKey = process.env.ORACLE_PRIVATE_KEY?.trim();
   if (!privateKey || !oracleKey) {
     throw new Error("PRIVATE_KEY and ORACLE_PRIVATE_KEY must be set in .env");
   }

@@ -2,9 +2,10 @@
 pragma solidity ^0.8.20;
 
 /**
- * @title AvaShield
- * @notice Parametric Climate Micro-Insurance platform for Pakistan on Avalanche Fuji Testnet.
- * @dev Policies pay out 4x the premium automatically when an observed climate reading breaches the threshold.
+ * @title AvaShield (LEGACY V1 ARCHIVE — DO NOT USE IN PRODUCTION)
+ * @custom:deprecated Superseded by AvaShieldV2.sol and AvaShieldCertificate.sol.
+ * @dev Preserved only for historical reference. Lacks oracle authentication,
+ *      reentrancy guards, solvency reserves, and expiration controls.
  */
 contract AvaShield {
     struct Policy {

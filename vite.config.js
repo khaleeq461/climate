@@ -6,6 +6,11 @@ import {
   generateOracleAttestationPayload,
   getOracleHealthStatus,
 } from "./lib/oracleService.mjs";
+import {
+  MAX_JSON_BODY_BYTES,
+  checkRateLimit,
+  formatSafeHttpError,
+} from "./lib/apiSecurity.mjs";
 import pinMetadataHandler from "./api/pin-metadata.js";
 
 dotenv.config();
@@ -17,24 +22,36 @@ function avaShieldDevApiPlugin() {
       server.middlewares.use(async (req, res, next) => {
         if (!req.url?.startsWith("/api/")) return next();
 
+        const sendJson = (status, data) => {
+          res.statusCode = status;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(data));
+        };
+
         const chunks = [];
-        req.on("data", (chunk) => chunks.push(chunk));
+        let totalBytes = 0;
+        let oversized = false;
+
+        req.on("data", (chunk) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_JSON_BODY_BYTES) {
+            oversized = true;
+            return;
+          }
+          chunks.push(chunk);
+        });
         req.on("end", async () => {
+          if (oversized) {
+            sendJson(413, { error: "Request body exceeds 16KB security limit." });
+            return;
+          }
           try {
             const rawBody = Buffer.concat(chunks).toString("utf8");
             req.body = rawBody ? JSON.parse(rawBody) : {};
           } catch {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: "Invalid JSON body." }));
+            sendJson(400, { error: "Invalid JSON body." });
             return;
           }
-
-          const sendJson = (status, data) => {
-            res.statusCode = status;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify(data));
-          };
 
           const expressLikeRes = {
             status(code) {
@@ -48,13 +65,19 @@ function avaShieldDevApiPlugin() {
 
           if (req.url.startsWith("/api/oracle-attest")) {
             if (req.method === "GET") {
+              const rl = checkRateLimit(req, "oracle-health", 60, 60_000);
+              if (!rl.allowed) {
+                sendJson(429, {
+                  error: `Rate limit exceeded. Retry in ${rl.retryAfterSec}s.`,
+                });
+                return;
+              }
               try {
                 const status = await getOracleHealthStatus();
                 sendJson(200, status);
               } catch (err) {
-                sendJson(500, {
-                  error: err?.message || "Oracle health check failed.",
-                });
+                const safe = formatSafeHttpError(err);
+                sendJson(safe.status, safe.body);
               }
               return;
             }
@@ -62,14 +85,22 @@ function avaShieldDevApiPlugin() {
               sendJson(405, { error: "Method not allowed. Use GET or POST." });
               return;
             }
+            const rl = checkRateLimit(req, "oracle-attest", 20, 60_000);
+            if (!rl.allowed) {
+              sendJson(429, {
+                error: `Too many attestation requests. Retry in ${rl.retryAfterSec}s.`,
+              });
+              return;
+            }
             try {
-              const result = await generateOracleAttestationPayload(req.body);
+              const result = await generateOracleAttestationPayload({
+                ...req.body,
+                requireAuth: true,
+              });
               sendJson(200, result);
             } catch (err) {
-              sendJson(err?.statusCode || 500, {
-                error: err?.message || "Oracle attestation failed.",
-                ...(err?.details ? { details: err.details } : {}),
-              });
+              const safe = formatSafeHttpError(err);
+              sendJson(safe.status, safe.body);
             }
             return;
           }
