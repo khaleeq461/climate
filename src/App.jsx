@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ethers } from "ethers";
-import { Info, FlaskConical } from "lucide-react";
+import { Info, FlaskConical, AlertTriangle } from "lucide-react";
 import {
   CONTRACT_ABI,
   CONTRACT_ADDRESS,
@@ -132,10 +132,15 @@ export default function App() {
     CONTRACT_ADDRESS.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
 
   const [account, setAccount] = useState("");
+  const [walletBalance, setWalletBalance] = useState("0");
+  const [walletLabel, setWalletLabel] = useState("MetaMask");
   const [chainId, setChainId] = useState("");
   const [poolBalance, setPoolBalance] = useState("0");
   const [totalActivePolicies, setTotalActivePolicies] = useState(0);
   const [policies, setPolicies] = useState([]);
+
+  const activeProviderRef = useRef(null);
+  const metamaskProviderRef = useRef(null);
 
   // Interactive Judge Demo Sandbox state (for pre-deployment rehearsal)
   const [sandboxMode, setSandboxMode] = useState(false);
@@ -322,6 +327,36 @@ export default function App() {
     );
   }, [showToast]);
 
+  const resolveInjectedProvider = useCallback(() => {
+    if (metamaskProviderRef.current) {
+      return { provider: metamaskProviderRef.current, label: "MetaMask" };
+    }
+    if (activeProviderRef.current) {
+      return { provider: activeProviderRef.current, label: walletLabel };
+    }
+    const eth = window.ethereum;
+    if (!eth) return { provider: null, label: "" };
+
+    if (Array.isArray(eth.providers) && eth.providers.length > 0) {
+      const mm = eth.providers.find(
+        (p) => p.isMetaMask && !p.isAvalanche && !p.isCoreWallet
+      );
+      if (mm) {
+        metamaskProviderRef.current = mm;
+        return { provider: mm, label: "MetaMask" };
+      }
+      return { provider: eth.providers[0], label: "Browser Wallet" };
+    }
+
+    const label =
+      eth.isAvalanche || eth.isCoreWallet
+        ? "Core Wallet"
+        : eth.isMetaMask
+          ? "MetaMask"
+          : "Browser Wallet";
+    return { provider: eth, label };
+  }, [walletLabel]);
+
   const refreshContractData = useCallback(
     async (userAddress) => {
       if (!isContractConfigured) {
@@ -349,7 +384,11 @@ export default function App() {
 
           const targetUser = userAddress || account;
           if (targetUser) {
-            const rawPolicies = await contract.getUserPolicies(targetUser);
+            const [rawPolicies, userBalWei] = await Promise.all([
+              contract.getUserPolicies(targetUser),
+              readProvider.getBalance(targetUser),
+            ]);
+            setWalletBalance(ethers.formatEther(userBalWei));
             const formatted = rawPolicies
               .map((p) => ({
                 id: Number(p.id),
@@ -365,6 +404,7 @@ export default function App() {
               .sort((a, b) => b.id - a.id);
             setPolicies(formatted);
           } else {
+            setWalletBalance("0");
             setPolicies([]);
           }
         });
@@ -375,40 +415,45 @@ export default function App() {
     [account, isContractConfigured]
   );
 
-  const switchToFuji = useCallback(async () => {
-    if (!window.ethereum) {
-      throw new Error("MetaMask is not installed.");
-    }
-
-    const currentChain = await window.ethereum.request({
-      method: "eth_chainId",
-    });
-    if (currentChain?.toLowerCase() === FUJI_NETWORK.chainId.toLowerCase()) {
-      setChainId(currentChain);
-      return;
-    }
-
-    try {
-      await window.ethereum.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: FUJI_NETWORK.chainId }],
-      });
-    } catch (switchErr) {
-      if (isChainNotAddedError(switchErr)) {
-        await window.ethereum.request({
-          method: "wallet_addEthereumChain",
-          params: [FUJI_NETWORK],
-        });
-      } else {
-        throw switchErr;
+  const switchToFuji = useCallback(
+    async (explicitProvider) => {
+      const targetProvider =
+        explicitProvider || resolveInjectedProvider().provider;
+      if (!targetProvider) {
+        throw new Error("MetaMask is not installed.");
       }
-    }
 
-    const updatedChainId = await window.ethereum.request({
-      method: "eth_chainId",
-    });
-    setChainId(updatedChainId);
-  }, []);
+      const currentChain = await targetProvider.request({
+        method: "eth_chainId",
+      });
+      if (currentChain?.toLowerCase() === FUJI_NETWORK.chainId.toLowerCase()) {
+        setChainId(currentChain);
+        return;
+      }
+
+      try {
+        await targetProvider.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: FUJI_NETWORK.chainId }],
+        });
+      } catch (switchErr) {
+        if (isChainNotAddedError(switchErr)) {
+          await targetProvider.request({
+            method: "wallet_addEthereumChain",
+            params: [FUJI_NETWORK],
+          });
+        } else {
+          throw switchErr;
+        }
+      }
+
+      const updatedChainId = await targetProvider.request({
+        method: "eth_chainId",
+      });
+      setChainId(updatedChainId);
+    },
+    [resolveInjectedProvider]
+  );
 
   const handleSwitchNetwork = useCallback(async () => {
     try {
@@ -428,36 +473,50 @@ export default function App() {
     }
   }, [refreshContractData, showToast, switchToFuji]);
 
-  const connectWallet = useCallback(async () => {
-    if (!window.ethereum) {
-      showToast({
-        type: "error",
-        title: "Wallet Extension Not Detected",
-        message:
-          "Please install Core Wallet or MetaMask to connect to Avalanche Fuji Testnet.",
-      });
-      return;
-    }
+  const connectWallet = useCallback(
+    async (forceSelectAccount = false) => {
+      const { provider: injected, label } = resolveInjectedProvider();
+      if (!injected) {
+        showToast({
+          type: "error",
+          title: "Wallet Extension Not Detected",
+          message:
+            "Please install MetaMask or Core Wallet to connect to Avalanche Fuji Testnet.",
+        });
+        return;
+      }
 
-    setIsConnecting(true);
-    try {
-      const accounts = await window.ethereum.request({
-        method: "eth_requestAccounts",
-      });
-      await switchToFuji();
-      const connected = accounts[0] || "";
-      setAccount(connected);
-      await refreshContractData(connected);
-    } catch (err) {
-      showToast({
-        type: "error",
-        title: "Wallet Connection Failed",
-        message: parseEthersError(err),
-      });
-    } finally {
-      setIsConnecting(false);
-    }
-  }, [refreshContractData, showToast, switchToFuji]);
+      setIsConnecting(true);
+      try {
+        activeProviderRef.current = injected;
+        setWalletLabel(label);
+
+        if (forceSelectAccount) {
+          await injected.request({
+            method: "wallet_requestPermissions",
+            params: [{ eth_accounts: {} }],
+          });
+        }
+
+        const accounts = await injected.request({
+          method: "eth_requestAccounts",
+        });
+        await switchToFuji(injected);
+        const connected = accounts[0] || "";
+        setAccount(connected);
+        await refreshContractData(connected);
+      } catch (err) {
+        showToast({
+          type: "error",
+          title: "Wallet Connection Failed",
+          message: parseEthersError(err),
+        });
+      } finally {
+        setIsConnecting(false);
+      }
+    },
+    [refreshContractData, resolveInjectedProvider, showToast, switchToFuji]
+  );
 
   // Initial weather + contract load + 60s live weather auto-sync
   useEffect(() => {
@@ -481,27 +540,9 @@ export default function App() {
     };
   }, [fetchAllWeather, refreshContractData]);
 
-  // MetaMask / Core Wallet listeners
+  // EIP-6963 discovery + MetaMask / Core Wallet listeners
   useEffect(() => {
-    if (!window.ethereum) return undefined;
-
-    const initConnected = async () => {
-      try {
-        const [accounts, currentChain] = await Promise.all([
-          window.ethereum.request({ method: "eth_accounts" }),
-          window.ethereum.request({ method: "eth_chainId" }),
-        ]);
-        setChainId(currentChain);
-        if (accounts.length > 0) {
-          setAccount(accounts[0]);
-          refreshContractData(accounts[0]);
-        }
-      } catch (err) {
-        console.error("Wallet state check failed:", err);
-      }
-    };
-
-    initConnected();
+    let attachedProvider = null;
 
     const handleAccountsChanged = (accounts) => {
       const next = accounts[0] || "";
@@ -514,14 +555,70 @@ export default function App() {
       refreshContractData();
     };
 
-    window.ethereum.on("accountsChanged", handleAccountsChanged);
-    window.ethereum.on("chainChanged", handleChainChanged);
+    const attachProvider = async (targetProvider, label) => {
+      if (!targetProvider || attachedProvider === targetProvider) return;
+      if (attachedProvider?.removeListener) {
+        attachedProvider.removeListener("accountsChanged", handleAccountsChanged);
+        attachedProvider.removeListener("chainChanged", handleChainChanged);
+      }
+      attachedProvider = targetProvider;
+      activeProviderRef.current = targetProvider;
+      setWalletLabel(label);
+
+      targetProvider.on?.("accountsChanged", handleAccountsChanged);
+      targetProvider.on?.("chainChanged", handleChainChanged);
+
+      try {
+        const [accounts, currentChain] = await Promise.all([
+          targetProvider.request({ method: "eth_accounts" }),
+          targetProvider.request({ method: "eth_chainId" }),
+        ]);
+        setChainId(currentChain);
+        if (accounts.length > 0) {
+          setAccount(accounts[0]);
+          refreshContractData(accounts[0]);
+        }
+      } catch (err) {
+        console.error("Wallet state check failed:", err);
+      }
+    };
+
+    const handleAnnounceProvider = (event) => {
+      const detail = event?.detail;
+      if (!detail?.provider) return;
+      const rdns = detail.info?.rdns || "";
+      const name = detail.info?.name || "";
+      const isMetaMask =
+        rdns === "io.metamask" ||
+        (name.toLowerCase().includes("metamask") &&
+          !name.toLowerCase().includes("core"));
+      if (isMetaMask) {
+        metamaskProviderRef.current = detail.provider;
+        attachProvider(detail.provider, "MetaMask");
+      } else if (!metamaskProviderRef.current && !attachedProvider) {
+        attachProvider(detail.provider, name || "Browser Wallet");
+      }
+    };
+
+    window.addEventListener("eip6963:announceProvider", handleAnnounceProvider);
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
+
+    const initial = resolveInjectedProvider();
+    if (initial.provider) {
+      attachProvider(initial.provider, initial.label);
+    }
 
     return () => {
-      window.ethereum.removeListener("accountsChanged", handleAccountsChanged);
-      window.ethereum.removeListener("chainChanged", handleChainChanged);
+      window.removeEventListener(
+        "eip6963:announceProvider",
+        handleAnnounceProvider
+      );
+      if (attachedProvider?.removeListener) {
+        attachedProvider.removeListener("accountsChanged", handleAccountsChanged);
+        attachedProvider.removeListener("chainChanged", handleChainChanged);
+      }
     };
-  }, [refreshContractData]);
+  }, [refreshContractData, resolveInjectedProvider]);
 
   const sendContractTx = async (methodName, args, valueWei = 0n) => {
     if (!isContractConfigured) {
@@ -529,13 +626,14 @@ export default function App() {
         "CONTRACT_ADDRESS is still the placeholder. Deploy contracts/AvaShield.sol to Avalanche Fuji or toggle Demo Sandbox to preview."
       );
     }
-    if (!window.ethereum) {
-      throw new Error("Core Wallet / MetaMask is not installed.");
+    const { provider: injected } = resolveInjectedProvider();
+    if (!injected) {
+      throw new Error("MetaMask or Core Wallet is not installed.");
     }
 
     let activeAccount = account;
     if (!activeAccount) {
-      const accounts = await window.ethereum.request({
+      const accounts = await injected.request({
         method: "eth_requestAccounts",
       });
       activeAccount = accounts[0];
@@ -545,8 +643,8 @@ export default function App() {
       setAccount(activeAccount);
     }
 
-    await switchToFuji();
-    const provider = new ethers.BrowserProvider(window.ethereum);
+    await switchToFuji(injected);
+    const provider = new ethers.BrowserProvider(injected);
     const signer = await provider.getSigner();
     const signerAddress = await signer.getAddress();
 
@@ -579,7 +677,7 @@ export default function App() {
       txParams.value = ethers.toBeHex(valueWei);
     }
 
-    const txHash = await window.ethereum.request({
+    const txHash = await injected.request({
       method: "eth_sendTransaction",
       params: [txParams],
     });
@@ -850,17 +948,44 @@ export default function App() {
       <div className="relative z-10 flex min-h-screen flex-col">
         <Navbar
           account={account}
+          walletBalance={walletBalance}
+          walletLabel={walletLabel}
           chainId={chainId}
           poolBalance={effectivePoolBalance}
           isConnecting={isConnecting}
           sandboxMode={sandboxMode}
           isContractConfigured={isContractConfigured}
           onToggleSandbox={handleToggleSandbox}
-          onConnectWallet={connectWallet}
+          onConnectWallet={() => connectWallet(false)}
+          onSwitchAccount={() => connectWallet(true)}
           onSwitchNetwork={handleSwitchNetwork}
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+          {account && !sandboxMode && Number(walletBalance) === 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div>
+                  <span className="font-semibold">
+                    Connected wallet ({account.slice(0, 6)}...{account.slice(-4)} via {walletLabel}) has 0.000 AVAX:
+                  </span>{" "}
+                  Switch to your funded MetaMask account (e.g.{" "}
+                  <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">
+                    0xeE45...078D
+                  </code>
+                  ) to send live transactions.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => connectWallet(true)}
+                className="cursor-pointer rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 font-semibold text-amber-100 transition hover:bg-amber-500/30"
+              >
+                Switch Wallet Account
+              </button>
+            </div>
+          )}
           {!isContractConfigured && !sandboxMode && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
               <div className="flex items-start gap-2.5">

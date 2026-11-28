@@ -4,10 +4,13 @@ import {
   Radio,
   AlertTriangle,
   FlaskConical,
+  RefreshCw,
 } from "lucide-react";
 
 export default function Navbar({
   account,
+  walletBalance,
+  walletLabel,
   chainId,
   poolBalance,
   isConnecting,
@@ -15,6 +18,7 @@ export default function Navbar({
   isContractConfigured,
   onToggleSandbox,
   onConnectWallet,
+  onSwitchAccount,
   onSwitchNetwork,
 }) {
   const isFuji = chainId?.toLowerCase() === "0xa869";
@@ -47,7 +51,7 @@ export default function Navbar({
 
         {/* Right Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Sandbox Mode Toggle (useful before contract deployment or offline pitch) */}
+          {/* Sandbox Mode Toggle */}
           <button
             type="button"
             onClick={onToggleSandbox}
@@ -81,7 +85,7 @@ export default function Navbar({
             onClick={!isFuji && account ? onSwitchNetwork : undefined}
             title={
               !isFuji && account
-                ? "Click to switch MetaMask to Avalanche Fuji"
+                ? "Click to switch wallet to Avalanche Fuji"
                 : "Avalanche Fuji Testnet (43113)"
             }
             className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
@@ -103,22 +107,39 @@ export default function Navbar({
             )}
           </button>
 
-          {/* Connect Wallet Button */}
-          <button
-            type="button"
-            onClick={onConnectWallet}
-            disabled={isConnecting}
-            className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-[#E84142]/25 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Wallet className="h-4 w-4" />
-            {isConnecting ? (
-              <span>Connecting...</span>
-            ) : account ? (
-              <span className="font-mono text-xs">{formatAddress(account)}</span>
-            ) : (
-              <span>Connect Wallet</span>
-            )}
-          </button>
+          {/* Connect / Switch Wallet Button */}
+          {account ? (
+            <button
+              type="button"
+              onClick={onSwitchAccount}
+              disabled={isConnecting}
+              title={`Connected via ${walletLabel || "Browser Wallet"} — click to switch account`}
+              className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-slate-900/90 px-3.5 py-2 text-xs font-semibold text-white transition hover:border-[#E84142]/60 hover:bg-slate-800 disabled:opacity-60"
+            >
+              <Wallet className="h-4 w-4 text-[#E84142]" />
+              <span className="font-mono">{formatAddress(account)}</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                  Number(walletBalance) > 0
+                    ? "bg-[#10B981]/20 text-[#6ee7b7]"
+                    : "bg-amber-500/20 text-amber-300"
+                }`}
+              >
+                {Number(walletBalance || 0).toFixed(3)} AVAX
+              </span>
+              <RefreshCw className="h-3 w-3 text-slate-400" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onConnectWallet}
+              disabled={isConnecting}
+              className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-[#E84142]/25 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Wallet className="h-4 w-4" />
+              <span>{isConnecting ? "Connecting..." : "Connect MetaMask"}</span>
+            </button>
+          )}
         </div>
       </div>
     </header>
