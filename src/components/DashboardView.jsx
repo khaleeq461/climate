@@ -25,7 +25,11 @@ function formatDateTime(unixSec) {
   return new Date(unixSec * 1000).toLocaleString();
 }
 
-function decodeTokenUriMetadata(tokenUri) {
+function decodeTokenUriMetadata(cert) {
+  if (cert?.resolvedMetadata && typeof cert.resolvedMetadata === "object") {
+    return cert.resolvedMetadata;
+  }
+  const tokenUri = cert?.tokenUri;
   if (!tokenUri || typeof tokenUri !== "string") return null;
   if (tokenUri.startsWith("data:application/json;base64,")) {
     try {
@@ -56,6 +60,7 @@ export default function DashboardView({
 }) {
   const [subTab, setSubTab] = useState("policies");
   const [selectedPolicy, setSelectedPolicy] = useState(null);
+  const [expandedCertId, setExpandedCertId] = useState(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
@@ -431,10 +436,16 @@ export default function DashboardView({
           ) : (
             <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
               {certificates.map((cert) => {
-                const decoded = decodeTokenUriMetadata(cert.tokenUri);
+                const decoded = decodeTokenUriMetadata(cert);
                 const isClaim = cert.certType === 1;
                 const isIpfs = cert.tokenUri?.startsWith("ipfs://");
                 const isPinning = pinningTokenId === cert.tokenId;
+                const isExpanded = expandedCertId === cert.tokenId;
+                const policyStatus =
+                  cert.policyStatus || (isClaim ? "Claimed" : "Active");
+                const ipfsGatewayUrl = isIpfs
+                  ? `https://gateway.pinata.cloud/ipfs/${cert.tokenUri.replace("ipfs://", "")}`
+                  : "";
 
                 return (
                   <div
@@ -464,6 +475,12 @@ export default function DashboardView({
                             >
                               {isClaim ? "Claim Receipt NFT" : "Policy NFT"}
                             </span>
+                            {(cert.verifiedOnChain || sandboxMode) && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-sky-200">
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                {sandboxMode ? "Sandbox Cert" : "Verified ERC-721"}
+                              </span>
+                            )}
                             {isClaim && cert.isSimulated && (
                               <span className="rounded-md border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200">
                                 TEST SIMULATION
@@ -473,6 +490,10 @@ export default function DashboardView({
                           <h3 className="mt-1.5 text-base font-bold text-white">
                             {decoded?.name || `Certificate #${cert.tokenId}`}
                           </h3>
+                          <p className="mt-0.5 text-[11px] text-slate-400">
+                            {cert.hazardType} (≥ {cert.threshold}
+                            {getHazardUnit(cert.hazardType)}) · {cert.city}
+                          </p>
                         </div>
                         <span className="rounded-md bg-white/5 px-2 py-1 font-mono text-xs text-slate-200">
                           Token #{cert.tokenId}
@@ -482,10 +503,21 @@ export default function DashboardView({
                       <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                         <div className="rounded-lg bg-slate-900/75 p-2">
                           <span className="text-[10px] text-slate-400">
-                            Policy Reference
+                            Policy ID &amp; Status
                           </span>
                           <div className="font-mono font-semibold text-white">
-                            Policy #{cert.policyId}
+                            #{cert.policyId} ·{" "}
+                            <span
+                              className={
+                                policyStatus === "Claimed"
+                                  ? "text-sky-300"
+                                  : policyStatus === "Expired"
+                                    ? "text-amber-300"
+                                    : "text-[#10B981]"
+                              }
+                            >
+                              {policyStatus}
+                            </span>
                           </div>
                         </div>
                         <div className="rounded-lg bg-slate-900/75 p-2">
@@ -506,55 +538,153 @@ export default function DashboardView({
                         </div>
                         <div className="rounded-lg bg-slate-900/75 p-2">
                           <span className="text-[10px] text-slate-400">
-                            Metadata Storage
+                            {isClaim ? "Claim Timestamp" : "Purchase / Expiry"}
                           </span>
-                          <div className="font-mono text-[11px] text-sky-300">
-                            {isIpfs ? "IPFS Pinned" : "On-Chain Base64"}
+                          <div className="font-mono text-[10px] text-slate-200">
+                            {formatDateTime(cert.issuedAt)}
+                            {!isClaim && cert.expiresAt
+                              ? ` → ${new Date(cert.expiresAt * 1000).toLocaleDateString()}`
+                              : ""}
+                          </div>
+                        </div>
+                        {isClaim && cert.attestationHash && (
+                          <div className="col-span-2 rounded-lg bg-slate-900/75 p-2">
+                            <span className="text-[10px] text-slate-400">
+                              Claim Reference (Oracle Digest) &amp; Reading
+                            </span>
+                            <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[10px] text-sky-300">
+                              <span className="truncate">
+                                {cert.attestationHash}
+                              </span>
+                              <span className="shrink-0 text-white">
+                                @ {cert.observedValue}
+                                {getHazardUnit(cert.hazardType)}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                        <div className="col-span-2 rounded-lg bg-slate-900/75 p-2">
+                          <span className="text-[10px] text-slate-400">
+                            NFT Contract &amp; Privacy Guard
+                          </span>
+                          <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[10px] text-slate-300">
+                            <span className="truncate">
+                              {CERTIFICATE_CONTRACT_ADDRESS}
+                            </span>
+                            <span className="shrink-0 text-[#10B981]">
+                              {isIpfs ? "IPFS Public (No PII)" : "Base64 On-Chain (No PII)"}
+                            </span>
                           </div>
                         </div>
                       </div>
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3 text-[11px]">
-                        {cert.mintTxHash ? (
-                          <a
-                            href={`https://testnet.snowtrace.io/tx/${cert.mintTxHash}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-[#10B981] hover:underline"
-                          >
-                            <span>Mint Tx on Snowtrace</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        ) : (
-                          <a
-                            href={`https://testnet.snowtrace.io/token/${CERTIFICATE_CONTRACT_ADDRESS}?a=${cert.tokenId}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-sky-300 hover:underline"
-                          >
-                            <span>Verify on Snowtrace</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
+                        <div className="flex flex-wrap items-center gap-3">
+                          {cert.mintTxHash ? (
+                            <a
+                              href={`https://testnet.snowtrace.io/tx/${cert.mintTxHash}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-[#10B981] hover:underline"
+                            >
+                              <span>Mint Tx</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          ) : (
+                            <a
+                              href={`https://testnet.snowtrace.io/token/${CERTIFICATE_CONTRACT_ADDRESS}?a=${cert.tokenId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-sky-300 hover:underline"
+                            >
+                              <span>Verify NFT</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
 
-                        {!sandboxMode && !isIpfs && onPinCertificateToIpfs && (
+                          {isClaim && cert.payoutTxHash && (
+                            <a
+                              href={`https://testnet.snowtrace.io/tx/${cert.payoutTxHash}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:underline"
+                            >
+                              <span>Payout Tx</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+
+                          {isIpfs && ipfsGatewayUrl && (
+                            <a
+                              href={ipfsGatewayUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-sky-300 hover:underline"
+                            >
+                              <span>IPFS JSON</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
-                              onPinCertificateToIpfs(cert.tokenId, decoded)
+                              setExpandedCertId(isExpanded ? null : cert.tokenId)
                             }
-                            disabled={isPinning}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50"
+                            className="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10"
                           >
-                            {isPinning ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <UploadCloud className="h-3 w-3 text-sky-400" />
-                            )}
-                            <span>Pin to IPFS</span>
+                            {isExpanded ? "Hide JSON" : "Metadata JSON"}
                           </button>
-                        )}
+
+                          {!sandboxMode && !isIpfs && onPinCertificateToIpfs && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPinCertificateToIpfs(
+                                  cert.tokenId,
+                                  decoded,
+                                  cert
+                                )
+                              }
+                              disabled={isPinning}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50"
+                            >
+                              {isPinning ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <UploadCloud className="h-3 w-3 text-sky-400" />
+                              )}
+                              <span>Pin to IPFS</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {isExpanded && (
+                        <div className="mt-3 rounded-xl border border-white/10 bg-[#070B14] p-3">
+                          <div className="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                            <span>Verified ERC-721 Public Metadata (Zero PII)</span>
+                            <span className="font-mono text-sky-300">
+                              {isIpfs ? cert.tokenUri : "tokenURI Base64"}
+                            </span>
+                          </div>
+                          <pre className="max-h-48 overflow-auto font-mono text-[10px] leading-relaxed text-emerald-200">
+                            {JSON.stringify(
+                              decoded
+                                ? {
+                                    name: decoded.name,
+                                    description: decoded.description,
+                                    attributes: decoded.attributes,
+                                  }
+                                : { tokenId: cert.tokenId, policyId: cert.policyId },
+                              null,
+                              2
+                            )}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

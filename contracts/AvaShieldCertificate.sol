@@ -6,6 +6,10 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 
+interface IAvaShieldPoolStatus {
+    function getPolicyStatus(uint256 _policyId) external view returns (uint8);
+}
+
 /**
  * @title AvaShieldCertificate
  * @notice OpenZeppelin ERC-721 Soulbound Certificates for AvaShield Parametric Micro-Insurance.
@@ -184,6 +188,11 @@ contract AvaShieldCertificate is ERC721, AccessControl {
         super.approve(to, tokenId);
     }
 
+    function setApprovalForAll(address operator, bool approved) public override {
+        if (approved) revert SoulboundCertificateNonTransferable();
+        super.setApprovalForAll(operator, approved);
+    }
+
     function isTransferable(uint256 _tokenId) external view returns (bool) {
         if (_ownerOf(_tokenId) == address(0)) revert NonexistentToken();
         return !_certificates[_tokenId].soulbound;
@@ -272,13 +281,30 @@ contract AvaShieldCertificate is ERC721, AccessControl {
         return super._update(to, tokenId, auth);
     }
 
+    function _resolvePolicyStatus(
+        uint256 _policyId,
+        uint256 _expiresAt
+    ) private view returns (string memory) {
+        if (poolContract != address(0)) {
+            try IAvaShieldPoolStatus(poolContract).getPolicyStatus(_policyId) returns (uint8 status) {
+                if (status == 1) return "Claimed";
+                if (status == 2 || (_expiresAt != 0 && block.timestamp > _expiresAt)) {
+                    return "Expired";
+                }
+                return "Active";
+            } catch {}
+        }
+        return (_expiresAt != 0 && block.timestamp > _expiresAt) ? "Expired" : "Issued";
+    }
+
     function _buildSvg(
         CertificateData memory d,
         string memory kind
-    ) private pure returns (string memory) {
+    ) private view returns (string memory) {
         string memory accent = d.certType == CertificateType.PolicyCertificate
             ? "#E84142"
             : "#10B981";
+        string memory statusStr = _resolvePolicyStatus(d.policyId, d.expiresAt);
         return string(
             abi.encodePacked(
                 '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280" viewBox="0 0 480 280">',
@@ -296,9 +322,75 @@ contract AvaShieldCertificate is ERC721, AccessControl {
                 d.hazardType,
                 " | Policy #",
                 d.policyId.toString(),
+                " | ",
+                statusStr,
                 '</text><text x="28" y="230" fill="#6EE7B7" font-family="monospace" font-size="13">Certificate #',
                 d.tokenId.toString(),
-                " | Soulbound</text></svg>"
+                d.soulbound ? " | Soulbound</text></svg>" : " | ERC-721</text></svg>"
+            )
+        );
+    }
+
+    function _buildCoreAttributes(
+        CertificateData memory d,
+        string memory kind
+    ) private view returns (string memory) {
+        return string(
+            abi.encodePacked(
+                '{"trait_type":"Certificate Type","value":"',
+                kind,
+                '"},{"trait_type":"Policy ID","value":',
+                d.policyId.toString(),
+                '},{"trait_type":"Coverage Type","value":"',
+                d.hazardType,
+                '"},{"trait_type":"Hub","value":"',
+                d.city,
+                '"},{"trait_type":"Amount (Wei)","value":"',
+                d.amountWei.toString(),
+                '"},{"trait_type":"Trigger Threshold","value":',
+                d.threshold.toString(),
+                '},{"trait_type":"Policy Status","value":"',
+                _resolvePolicyStatus(d.policyId, d.expiresAt),
+                '"}'
+            )
+        );
+    }
+
+    function _buildDetailAttributes(
+        CertificateData memory d
+    ) private view returns (string memory) {
+        if (d.certType == CertificateType.PolicyCertificate) {
+            return string(
+                abi.encodePacked(
+                    ',{"trait_type":"Purchase Date (Unix)","value":',
+                    d.issuedAt.toString(),
+                    '},{"trait_type":"Expiration Date (Unix)","value":',
+                    d.expiresAt.toString(),
+                    '},{"trait_type":"Pool Contract","value":"',
+                    Strings.toHexString(poolContract),
+                    '"},{"trait_type":"Certificate Contract","value":"',
+                    Strings.toHexString(address(this)),
+                    '"},{"trait_type":"Soulbound","value":"',
+                    d.soulbound ? "true" : "false",
+                    '"}'
+                )
+            );
+        }
+        return string(
+            abi.encodePacked(
+                ',{"trait_type":"Claim Timestamp (Unix)","value":',
+                d.issuedAt.toString(),
+                '},{"trait_type":"Claim Reference","value":"',
+                Strings.toHexString(uint256(d.attestationHash), 32),
+                '"},{"trait_type":"Observed Trigger","value":',
+                d.observedValue.toString(),
+                '},{"trait_type":"Pool Contract","value":"',
+                Strings.toHexString(poolContract),
+                '"},{"trait_type":"Verification","value":"',
+                d.isSimulated ? "TEST SIMULATION" : "Live Weather Oracle",
+                '"},{"trait_type":"Soulbound","value":"',
+                d.soulbound ? "true" : "false",
+                '"}'
             )
         );
     }
@@ -306,25 +398,7 @@ contract AvaShieldCertificate is ERC721, AccessControl {
     function _buildAttributes(
         CertificateData memory d,
         string memory kind
-    ) private pure returns (string memory) {
-        return string(
-            abi.encodePacked(
-                '{"trait_type":"Certificate Type","value":"',
-                kind,
-                '"},{"trait_type":"Policy ID","value":',
-                d.policyId.toString(),
-                '},{"trait_type":"Hub","value":"',
-                d.city,
-                '"},{"trait_type":"Hazard","value":"',
-                d.hazardType,
-                '"},{"trait_type":"Threshold","value":',
-                d.threshold.toString(),
-                '},{"trait_type":"Soulbound","value":"',
-                d.soulbound ? "true" : "false",
-                '"},{"trait_type":"Verification","value":"',
-                d.isSimulated ? "Controlled Test Simulation" : "Live Weather Oracle",
-                '"}'
-            )
-        );
+    ) private view returns (string memory) {
+        return string(abi.encodePacked(_buildCoreAttributes(d, kind), _buildDetailAttributes(d)));
     }
 }

@@ -15,6 +15,7 @@ import {
   resolveUserLocationDetails,
 } from "../src/utils/weatherAnalyzer.js";
 import { PAKISTAN_CITIES } from "../src/constants/climateData.js";
+import pinMetadataHandler from "../api/pin-metadata.js";
 
 const ONE_DAY = 86400;
 
@@ -730,4 +731,166 @@ test("9. Live Open-Meteo HTTPS telemetry and server-only Oracle health check", a
   assert.equal(health.oracleSigner, testSigner.address);
   assert.equal("privateKey" in health, false);
   assert.equal(health.supportedRegions.length, PAKISTAN_CITIES.length);
+});
+
+test("10. ERC-721 Policy & Claim Receipt NFT ecosystem, zero PII metadata, non-transferability, non-bypass, and duplicate guards", async () => {
+  const ctx = await setupEvm();
+  try {
+    await (await ctx.pool.fundPool({ value: ethers.parseEther("1.0") })).wait();
+    const user1Addr = await ctx.user1.getAddress();
+    const user2Addr = await ctx.user2.getAddress();
+
+    // Purchase policy #1 -> Policy NFT #1 auto-minted
+    await (
+      await ctx.pool
+        .connect(ctx.user1)
+        .buyPolicy("Karachi", "Heavy Rainfall (mm)", 50n, 14 * ONE_DAY, {
+          value: ethers.parseEther("0.1"),
+        })
+    ).wait();
+
+    const policyNftId = Number(await ctx.cert.policyCertTokenId(1n));
+    assert.equal(policyNftId, 1);
+
+    // Check full Policy NFT public metadata + zero PII
+    const polUri = await ctx.cert.tokenURI(1n);
+    assert.ok(polUri.startsWith("data:application/json;base64,"));
+    const polMeta = JSON.parse(Buffer.from(polUri.split(",")[1], "base64").toString("utf8"));
+    const traitMap = Object.fromEntries(polMeta.attributes.map((a) => [a.trait_type, a.value]));
+    assert.equal(traitMap["Policy ID"], 1);
+    assert.equal(traitMap["Coverage Type"], "Heavy Rainfall (mm)");
+    assert.equal(traitMap["Amount (Wei)"], ethers.parseEther("0.4").toString());
+    assert.equal(traitMap["Policy Status"], "Active");
+    assert.ok(traitMap["Purchase Date (Unix)"] > 0);
+    assert.ok(traitMap["Expiration Date (Unix)"] > traitMap["Purchase Date (Unix)"]);
+    assert.equal(traitMap["Pool Contract"].toLowerCase(), ctx.poolAddress.toLowerCase());
+    assert.equal(traitMap["Certificate Contract"].toLowerCase(), ctx.certAddress.toLowerCase());
+    assert.equal(traitMap["Soulbound"], "true");
+    assert.equal(polUri.toLowerCase().includes(user1Addr.toLowerCase().slice(2)), false);
+
+    // Full soulbound checks: transferFrom, safeTransferFrom, approve, setApprovalForAll must ALL revert
+    await expectRevert(
+      ctx.cert.connect(ctx.user1).transferFrom(user1Addr, user2Addr, 1n),
+      "transferFrom soulbound"
+    );
+    await expectRevert(
+      ctx.cert.connect(ctx.user1)["safeTransferFrom(address,address,uint256)"](user1Addr, user2Addr, 1n),
+      "safeTransferFrom soulbound"
+    );
+    await expectRevert(
+      ctx.cert.connect(ctx.user1).approve(user2Addr, 1n),
+      "approve soulbound"
+    );
+    await expectRevert(
+      ctx.cert.connect(ctx.user1).setApprovalForAll(user2Addr, true),
+      "setApprovalForAll soulbound"
+    );
+
+    // NFT ownership NEVER bypasses contract eligibility or duplicate mint guards
+    const POOL_ROLE = await ctx.cert.POOL_ROLE();
+    await (await ctx.cert.grantRole(POOL_ROLE, await ctx.owner.getAddress())).wait();
+    await expectRevert(
+      ctx.cert.mintPolicyCertificate(
+        user1Addr,
+        1n,
+        "Karachi",
+        "Heavy Rainfall (mm)",
+        50n,
+        ethers.parseEther("0.4"),
+        1000n,
+        2000n
+      ),
+      "duplicate Policy Certificate for same policyId"
+    );
+
+    // Settle claim -> Claim Receipt NFT #2 minted strictly after payout
+    const latestBlock = await ctx.provider.getBlock("latest");
+    const nowTs = Number(latestBlock.timestamp);
+    const dataSourceHash = ethers.keccak256(ethers.toUtf8Bytes("NFT_ECOSYSTEM_TEST"));
+    const signed = await signOracleAttestation(ctx.oracleWallet.privateKey, {
+      chainId: 43113,
+      contractAddress: ctx.poolAddress,
+      policyId: 1,
+      holder: user1Addr,
+      city: "Karachi",
+      hazardType: "Heavy Rainfall (mm)",
+      observedValue: 62,
+      observedTimestamp: nowTs,
+      dataSourceHash,
+      isSimulated: false,
+    });
+
+    await (
+      await ctx.pool
+        .connect(ctx.user1)
+        .claimWithAttestation(1n, 62n, BigInt(nowTs), dataSourceHash, false, signed.signature, {
+          gasLimit: 1_200_000n,
+        })
+    ).wait();
+
+    const receiptId = Number(await ctx.cert.claimReceiptTokenId(1n));
+    assert.equal(receiptId, 2);
+
+    // Duplicate Claim Receipt mint blocked
+    await expectRevert(
+      ctx.cert.mintClaimReceipt(
+        user1Addr,
+        1n,
+        "Karachi",
+        "Heavy Rainfall (mm)",
+        50n,
+        ethers.parseEther("0.4"),
+        62n,
+        BigInt(nowTs),
+        signed.ethSignedHash,
+        false
+      ),
+      "duplicate Claim Receipt for same policyId"
+    );
+
+    // Claim Receipt tokenURI reflects updated Claimed status + Claim Reference + zero PII
+    const claimUri = await ctx.cert.tokenURI(2n);
+    const claimMeta = JSON.parse(Buffer.from(claimUri.split(",")[1], "base64").toString("utf8"));
+    const claimTraits = Object.fromEntries(claimMeta.attributes.map((a) => [a.trait_type, a.value]));
+    assert.equal(claimTraits["Policy ID"], 1);
+    assert.equal(claimTraits["Policy Status"], "Claimed");
+    assert.equal(claimTraits["Claim Reference"].toLowerCase(), signed.ethSignedHash.toLowerCase());
+    assert.equal(claimTraits["Amount (Wei)"], ethers.parseEther("0.4").toString());
+    assert.ok(claimTraits["Claim Timestamp (Unix)"] > 0);
+    assert.equal(claimUri.toLowerCase().includes(user1Addr.toLowerCase().slice(2)), false);
+
+    // Policy NFT tokenURI also reflects updated live Claimed status
+    const refreshedPolMeta = JSON.parse(
+      Buffer.from((await ctx.cert.tokenURI(1n)).split(",")[1], "base64").toString("utf8")
+    );
+    const refreshedTraits = Object.fromEntries(
+      refreshedPolMeta.attributes.map((a) => [a.trait_type, a.value])
+    );
+    assert.equal(refreshedTraits["Policy Status"], "Claimed");
+
+    // IPFS pin API privacy check: rejects PII keys with 400
+    let statusOut = 0;
+    let bodyOut = null;
+    const mockRes = {
+      status(code) {
+        statusOut = code;
+        return { json(data) { bodyOut = data; } };
+      },
+    };
+    await pinMetadataHandler(
+      { method: "POST", body: { name: "Test", metadata: { email: "leak@example.com" } } },
+      mockRes
+    );
+    assert.equal(statusOut, 400);
+    assert.match(bodyOut.error, /PII|sensitive/i);
+
+    await pinMetadataHandler(
+      { method: "POST", body: { name: "CleanCert", metadata: { name: claimMeta.name, attributes: claimMeta.attributes } } },
+      mockRes
+    );
+    assert.equal(statusOut, 200);
+    assert.equal(bodyOut.privacyChecked, true);
+  } finally {
+    await ctx.gProvider.disconnect();
+  }
 });

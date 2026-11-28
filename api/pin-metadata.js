@@ -1,6 +1,43 @@
+const PII_KEY_PATTERN =
+  /^(email|phone|mobile|telephone|street|homeaddress|physicaladdress|ssn|cnic|passport|nationalid|ip|ipaddress|holderaddress|holderwallet|owneraddress|recipient|fullname|firstname|lastname)$/i;
+
+function sanitizePublicMetadata(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => sanitizePublicMetadata(item))
+      .filter((item) => item !== undefined);
+  }
+  if (value && typeof value === "object") {
+    const clean = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (PII_KEY_PATTERN.test(k)) {
+        throw new Error(`Rejected sensitive or PII metadata field "${k}".`);
+      }
+      clean[k] = sanitizePublicMetadata(v);
+    }
+    return clean;
+  }
+  return value;
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed. Use POST." });
+  }
+
+  let body;
+  let sanitizedMetadata;
+  try {
+    body =
+      typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+    if (!body?.metadata) {
+      return res.status(400).json({ error: "Missing metadata payload." });
+    }
+    sanitizedMetadata = sanitizePublicMetadata(body.metadata);
+  } catch (err) {
+    return res.status(400).json({
+      error: err?.message || "Invalid or unsafe certificate metadata payload.",
+    });
   }
 
   const pinataJwt = process.env.PINATA_JWT?.trim();
@@ -8,19 +45,13 @@ export default async function handler(req, res) {
     return res.status(200).json({
       pinned: false,
       mode: "onchain-base64",
+      privacyChecked: true,
       message:
-        "PINATA_JWT is not configured; using verifiable on-chain ERC-721 Base64 tokenURI metadata.",
+        "PINATA_JWT is not configured; using verifiable on-chain ERC-721 Base64 tokenURI metadata (zero PII).",
     });
   }
 
   try {
-    const body =
-      typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
-    const { name, metadata } = body;
-    if (!metadata) {
-      return res.status(400).json({ error: "Missing metadata payload." });
-    }
-
     const pinRes = await fetch("https://api.pinata.cloud/pinning/pinJSONToIPFS", {
       method: "POST",
       headers: {
@@ -28,8 +59,8 @@ export default async function handler(req, res) {
         Authorization: `Bearer ${pinataJwt}`,
       },
       body: JSON.stringify({
-        pinataMetadata: { name: name || "AvaShield-Certificate" },
-        pinataContent: metadata,
+        pinataMetadata: { name: body.name || "AvaShield-Certificate" },
+        pinataContent: sanitizedMetadata,
       }),
     });
 

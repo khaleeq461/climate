@@ -591,20 +591,58 @@ export default function App() {
               for (const ml of mintLogs) {
                 mintTxByTokenId[Number(ml.args.tokenId)] = ml.transactionHash;
               }
+              const payoutTxByPolicyId = {};
+              for (const pl of payoutLogs) {
+                payoutTxByPolicyId[Number(pl.args.policyId)] = pl.transactionHash;
+              }
 
               const enrichedCerts = await Promise.all(
                 rawCerts.map(async (c) => {
                   const tokenId = Number(c.tokenId);
                   let tokenUri = "";
-                  try {
-                    tokenUri = await certContract.tokenURI(BigInt(tokenId));
-                  } catch {
-                    tokenUri = "";
+                  let verifiedOnChain = false;
+                  let currentOwner = targetUser;
+                  let resolvedMetadata = null;
+
+                  const [uriRes, verifyRes] = await Promise.allSettled([
+                    certContract.tokenURI(BigInt(tokenId)),
+                    certContract.verifyCertificate(BigInt(tokenId)),
+                  ]);
+                  if (uriRes.status === "fulfilled") {
+                    tokenUri = uriRes.value;
+                    if (tokenUri.startsWith("ipfs://")) {
+                      const cidPath = tokenUri.replace("ipfs://", "");
+                      for (const gw of [
+                        `https://gateway.pinata.cloud/ipfs/${cidPath}`,
+                        `https://ipfs.io/ipfs/${cidPath}`,
+                      ]) {
+                        try {
+                          const metaRes = await fetch(gw);
+                          if (metaRes.ok) {
+                            resolvedMetadata = await metaRes.json();
+                            break;
+                          }
+                        } catch {
+                          // Try next gateway
+                        }
+                      }
+                    }
                   }
+                  if (verifyRes.status === "fulfilled") {
+                    verifiedOnChain = Boolean(verifyRes.value.valid);
+                    currentOwner = String(verifyRes.value.currentOwner);
+                  }
+
+                  const policyIdNum = Number(c.policyId);
+                  const certTypeNum = Number(c.certType);
+                  const linkedPolicy = formattedPolicies.find(
+                    (p) => p.id === policyIdNum
+                  );
+
                   return {
                     tokenId,
-                    policyId: Number(c.policyId),
-                    certType: Number(c.certType),
+                    policyId: policyIdNum,
+                    certType: certTypeNum,
                     city: String(c.city),
                     hazardType: String(c.hazardType),
                     threshold: Number(c.threshold),
@@ -612,9 +650,25 @@ export default function App() {
                     issuedAt: Number(c.issuedAt),
                     expiresAt: Number(c.expiresAt),
                     observedValue: Number(c.observedValue),
+                    attestationHash: String(c.attestationHash),
                     soulbound: Boolean(c.soulbound),
                     isSimulated: Boolean(c.isSimulated),
+                    verifiedOnChain,
+                    currentOwner,
+                    policyStatus: linkedPolicy
+                      ? linkedPolicy.claimed
+                        ? "Claimed"
+                        : linkedPolicy.expired ||
+                            Math.floor(Date.now() / 1000) > linkedPolicy.expiresAt
+                          ? "Expired"
+                          : "Active"
+                      : "Verified",
+                    payoutTxHash:
+                      certTypeNum === 1
+                        ? payoutTxByPolicyId[policyIdNum] || ""
+                        : "",
                     tokenUri,
+                    resolvedMetadata,
                     mintTxHash: mintTxByTokenId[tokenId] || "",
                   };
                 })
@@ -1269,19 +1323,60 @@ export default function App() {
     }
   };
 
-  const handlePinCertificateToIpfs = async (tokenId, metadata) => {
+  const handlePinCertificateToIpfs = async (tokenId, metadata, cert) => {
     setPinningTokenId(tokenId);
     try {
+      const safeMetadata = metadata || {
+        name: `AvaShield Certificate #${tokenId}`,
+        description:
+          "Non-transferable parametric climate protection certificate (zero PII).",
+        attributes: [
+          { trait_type: "Token ID", value: tokenId },
+          { trait_type: "Policy ID", value: cert?.policyId || 0 },
+          { trait_type: "Coverage Type", value: cert?.hazardType || "Climate" },
+          { trait_type: "Hub", value: cert?.city || "Verified" },
+          { trait_type: "Soulbound", value: "true" },
+        ],
+      };
+
       const res = await fetch("/api/pin-metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: `AvaShield-Cert-${tokenId}`,
-          metadata: metadata || { tokenId },
+          metadata: safeMetadata,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "IPFS pin failed.");
+
+      if (data.pinned && data.ipfsUri && CERTIFICATE_CONTRACT_ADDRESS) {
+        try {
+          const { provider: injected } = resolveInjectedProvider();
+          if (injected && account) {
+            await switchToFuji(injected);
+            const web3 = new ethers.BrowserProvider(injected);
+            const signer = await web3.getSigner();
+            const certWriter = new ethers.Contract(
+              CERTIFICATE_CONTRACT_ADDRESS,
+              CERTIFICATE_ABI,
+              signer
+            );
+            const adminRole = await certWriter.DEFAULT_ADMIN_ROLE();
+            if (await certWriter.hasRole(adminRole, account)) {
+              const tx = await certWriter.setIpfsTokenURI(
+                BigInt(tokenId),
+                data.ipfsUri
+              );
+              await tx.wait();
+              await refreshContractData();
+            }
+          }
+        } catch {
+          // On-chain URI update is restricted to DEFAULT_ADMIN_ROLE
+        }
+      }
+
       showToast({
         type: "success",
         title: data.pinned ? `Pinned to IPFS (${data.cid})` : "On-Chain Base64 Active",

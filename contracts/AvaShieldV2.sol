@@ -147,6 +147,7 @@ contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
         uint256 claimNftId,
         bool isSimulated
     );
+    event ClaimReceiptMintFailed(uint256 indexed policyId, address indexed holder);
     event PolicyExpired(
         uint256 indexed policyId,
         address indexed holder,
@@ -438,7 +439,12 @@ contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
         totalReservedLiability -= payoutAmount;
         totalPayoutsDisbursed += payoutAmount;
 
-        uint256 receiptId = certificateContract.mintClaimReceipt(
+        // Execute AVAX payout first so NFT receiver callbacks cannot block core settlement
+        (bool sent, ) = payable(policy.holder).call{value: payoutAmount}("");
+        if (!sent) revert PayoutTransferFailed();
+
+        uint256 receiptId = 0;
+        try certificateContract.mintClaimReceipt(
             policy.holder,
             _policyId,
             policy.city,
@@ -449,11 +455,12 @@ contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
             block.timestamp,
             ethSignedHash,
             _isSimulated
-        );
-        policy.claimNftId = receiptId;
-
-        (bool sent, ) = payable(policy.holder).call{value: payoutAmount}("");
-        if (!sent) revert PayoutTransferFailed();
+        ) returns (uint256 mintedReceiptId) {
+            receiptId = mintedReceiptId;
+            policy.claimNftId = receiptId;
+        } catch {
+            emit ClaimReceiptMintFailed(_policyId, policy.holder);
+        }
 
         emit PayoutExecuted(
             _policyId,
@@ -536,6 +543,15 @@ contract AvaShieldV2 is AccessControl, Pausable, ReentrancyGuard {
         activePolicies = totalActivePolicies;
         payoutsDisbursed = totalPayoutsDisbursed;
         isPaused = paused();
+    }
+
+    function getPolicyStatus(uint256 _policyId) external view returns (uint8) {
+        Policy storage policy = policies[_policyId];
+        if (policy.id == 0) revert PolicyDoesNotExist();
+        if (policy.status == PolicyStatus.Active && block.timestamp > policy.expiresAt) {
+            return uint8(PolicyStatus.Expired);
+        }
+        return uint8(policy.status);
     }
 
     function getUserPolicies(address _user) external view returns (Policy[] memory) {

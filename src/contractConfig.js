@@ -1,5 +1,5 @@
-export const CONTRACT_ADDRESS = "0xc5366c7a23547419044838C4B857f75a0e95311d";
-export const CERTIFICATE_CONTRACT_ADDRESS = "0xCe4898f1B63d95F3E9503aa11c7Cd05814a78736";
+export const CONTRACT_ADDRESS = "0xf6665cE81C3476BE5A05793758Ca381f76dbB276";
+export const CERTIFICATE_CONTRACT_ADDRESS = "0xB318b3c537FDD89D79AaA1B08Af80A30Ee62446e";
 export const ORACLE_SIGNER_ADDRESS = "0x788E54a6669E0c5341c4d825dE3336efd740a79F";
 export const LEGACY_V1_CONTRACT_ADDRESS = "0x5626838154fC39F182FE8B5C4346944F7312d41D";
 
@@ -220,6 +220,25 @@ export const CONTRACT_ABI = [
       }
     ],
     "name": "CertificateContractUpdated",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "policyId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "holder",
+        "type": "address"
+      }
+    ],
+    "name": "ClaimReceiptMintFailed",
     "type": "event"
   },
   {
@@ -1027,6 +1046,25 @@ export const CONTRACT_ABI = [
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "_policyId",
+        "type": "uint256"
+      }
+    ],
+    "name": "getPolicyStatus",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "getPoolBalance",
     "outputs": [
@@ -1726,6 +1764,22 @@ export const CERTIFICATE_ABI = [
   {
     "inputs": [],
     "name": "SoulboundCertificateNonTransferable",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "value",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "length",
+        "type": "uint256"
+      }
+    ],
+    "name": "StringsInsufficientHexLength",
     "type": "error"
   },
   {
