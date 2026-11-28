@@ -143,6 +143,7 @@ function parseEthersError(err) {
 }
 
 const LIVE_LOCATION_STORAGE_KEY = "avashield_live_location";
+const WALLET_DISCONNECTED_KEY = "avashield_wallet_disconnected";
 
 function loadSavedLocation() {
   try {
@@ -245,7 +246,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!toast) return undefined;
+    if (!toast || toast.type === "pending") return undefined;
     const timer = setTimeout(() => setToast(null), 9000);
     return () => clearTimeout(timer);
   }, [toast]);
@@ -748,6 +749,37 @@ export default function App() {
     }
   }, [refreshContractData, showToast, switchToFuji]);
 
+  const disconnectWallet = useCallback(async () => {
+    try {
+      sessionStorage.setItem(WALLET_DISCONNECTED_KEY, "1");
+    } catch {
+      // Ignore storage failures
+    }
+
+    const injected =
+      activeProviderRef.current || metamaskProviderRef.current;
+    if (injected?.request) {
+      try {
+        await injected.request({
+          method: "wallet_revokePermissions",
+          params: [{ eth_accounts: {} }],
+        });
+      } catch {
+        // Optional EIP-2255 permission revoke
+      }
+    }
+
+    setAccount("");
+    setWalletBalance("0");
+    setPolicies([]);
+    setCertificates([]);
+    showToast({
+      type: "success",
+      title: "Wallet Disconnected",
+      message: "Cleared active session. Reconnect anytime via MetaMask.",
+    });
+  }, [showToast]);
+
   const connectWallet = useCallback(
     async (forceSelectAccount = false) => {
       const { provider: injected, label } = resolveInjectedProvider();
@@ -763,6 +795,11 @@ export default function App() {
 
       setIsConnecting(true);
       try {
+        try {
+          sessionStorage.removeItem(WALLET_DISCONNECTED_KEY);
+        } catch {
+          // Ignore storage failures
+        }
         activeProviderRef.current = injected;
         setWalletLabel(label);
 
@@ -825,6 +862,18 @@ export default function App() {
 
     const handleAccountsChanged = (accounts) => {
       const next = accounts[0] || "";
+      if (!next) {
+        setAccount("");
+        setWalletBalance("0");
+        setPolicies([]);
+        setCertificates([]);
+        return;
+      }
+      try {
+        sessionStorage.removeItem(WALLET_DISCONNECTED_KEY);
+      } catch {
+        // Ignore storage failures
+      }
       setAccount(next);
       refreshContractData(next);
     };
@@ -848,12 +897,15 @@ export default function App() {
       targetProvider.on?.("chainChanged", handleChainChanged);
 
       try {
+        const manuallyDisconnected =
+          typeof sessionStorage !== "undefined" &&
+          sessionStorage.getItem(WALLET_DISCONNECTED_KEY) === "1";
         const [accounts, currentChain] = await Promise.all([
           targetProvider.request({ method: "eth_accounts" }),
           targetProvider.request({ method: "eth_chainId" }),
         ]);
         setChainId(currentChain);
-        if (accounts.length > 0) {
+        if (!manuallyDisconnected && accounts.length > 0) {
           setAccount(accounts[0]);
           refreshContractData(accounts[0]);
         }
@@ -899,7 +951,12 @@ export default function App() {
     };
   }, [refreshContractData, resolveInjectedProvider]);
 
-  const sendContractTx = async (methodName, args, valueWei = 0n) => {
+  const sendContractTx = async (
+    methodName,
+    args,
+    valueWei = 0n,
+    actionLabel = "Contract Transaction"
+  ) => {
     if (!isContractConfigured) {
       throw new Error(
         "AvaShieldV2 contract address is not configured. Deploy contracts or enable Sandbox."
@@ -960,14 +1017,22 @@ export default function App() {
       params: [txParams],
     });
 
+    showToast({
+      type: "pending",
+      title: `${actionLabel} Broadcast to Fuji`,
+      message:
+        "Waiting for Avalanche Fuji block confirmation before updating state...",
+      txHash,
+    });
+
     const receipt = await queryFujiWithFallback((readProvider) =>
       readProvider.waitForTransaction(txHash, 1, 60000)
     );
-    if (receipt && receipt.status === 0) {
+    if (!receipt || receipt.status === 0) {
       throw new Error("Transaction reverted on Avalanche Fuji.");
     }
 
-    return { hash: txHash };
+    return { hash: txHash, receipt };
   };
 
   const handleToggleSandbox = () => {
@@ -1172,13 +1237,48 @@ export default function App() {
       const tx = await sendContractTx(
         "buyPolicy",
         [selectedCity, selectedHazard, BigInt(thresholdNum), BigInt(durationSec)],
-        premiumWei
+        premiumWei,
+        "Policy Purchase & NFT Mint"
       );
+
+      let mintedPolicyId = null;
+      const iface = new ethers.Interface(CONTRACT_ABI);
+      for (const log of tx.receipt?.logs || []) {
+        try {
+          const parsed = iface.parseLog(log);
+          if (parsed?.name === "PolicyPurchased") {
+            mintedPolicyId = Number(parsed.args.policyId);
+            break;
+          }
+        } catch {
+          // Skip non-pool logs
+        }
+      }
+
+      let verifiedPolicy = null;
+      if (mintedPolicyId) {
+        verifiedPolicy = await queryFujiWithFallback(async (readProvider) => {
+          const poolContract = new ethers.Contract(
+            CONTRACT_ADDRESS,
+            CONTRACT_ABI,
+            readProvider
+          );
+          return poolContract.policies(BigInt(mintedPolicyId));
+        }).catch(() => null);
+      }
+
       await refreshContractData();
+      const confirmedCover = verifiedPolicy
+        ? ethers.formatEther(verifiedPolicy.payoutAmount)
+        : terms.payoutAvax.toFixed(3);
+      const confirmedNftId = verifiedPolicy
+        ? Number(verifiedPolicy.policyNftId)
+        : null;
+
       showToast({
         type: "success",
-        title: "Policy Purchased & Soulbound NFT Minted!",
-        message: `${terms.multiplier.toFixed(1)}x coverage (${terms.payoutAvax.toFixed(3)} AVAX) reserved for ${selectedCity}.`,
+        title: `Policy ${mintedPolicyId ? `#${mintedPolicyId} ` : ""}Confirmed & Policy NFT${confirmedNftId ? ` #${confirmedNftId}` : ""} Minted!`,
+        message: `${Number(confirmedCover).toFixed(3)} AVAX coverage (${terms.multiplier.toFixed(1)}x) verified on-chain for ${selectedCity}.`,
         txHash: tx.hash,
       });
     } catch (err) {
@@ -1209,7 +1309,13 @@ export default function App() {
         setSandboxPolicies((prev) =>
           prev.map((item) =>
             item.id === policy.id
-              ? { ...item, active: false, claimed: true, claimNftId: receiptId }
+              ? {
+                  ...item,
+                  status: 1,
+                  active: false,
+                  claimed: true,
+                  claimNftId: receiptId,
+                }
               : item
           )
         );
@@ -1247,6 +1353,15 @@ export default function App() {
         return;
       }
 
+      showToast({
+        type: "pending",
+        title:
+          mode === "simulate"
+            ? `Generating TEST SIMULATION Oracle Attestation (#${policy.id})`
+            : `Verifying Live Weather & Oracle Attestation (#${policy.id})`,
+        message: "Checking policy eligibility on Fuji and signing EIP-191 payload...",
+      });
+
       const cityObj = monitoredCities.find((c) => c.name === policy.city);
       const res = await fetch("/api/oracle-attest", {
         method: "POST",
@@ -1273,22 +1388,62 @@ export default function App() {
         throw new Error(attestation.error || "Oracle refused attestation.");
       }
 
-      const tx = await sendContractTx("claimWithAttestation", [
-        BigInt(policy.id),
-        BigInt(attestation.observedValue),
-        BigInt(attestation.observedTimestamp),
-        attestation.dataSourceHash,
-        Boolean(attestation.isSimulated),
-        attestation.signature,
-      ]);
+      const tx = await sendContractTx(
+        "claimWithAttestation",
+        [
+          BigInt(policy.id),
+          BigInt(attestation.observedValue),
+          BigInt(attestation.observedTimestamp),
+          attestation.dataSourceHash,
+          Boolean(attestation.isSimulated),
+          attestation.signature,
+        ],
+        0n,
+        attestation.isSimulated ? "TEST SIMULATION Claim" : "Claim Payout"
+      );
+
+      let confirmedPayoutAvax = Number(policy.payoutAmount);
+      let confirmedReceiptId = null;
+      const iface = new ethers.Interface(CONTRACT_ABI);
+      for (const log of tx.receipt?.logs || []) {
+        try {
+          const parsed = iface.parseLog(log);
+          if (parsed?.name === "PayoutExecuted") {
+            confirmedPayoutAvax = Number(
+              ethers.formatEther(parsed.args.payoutAmount)
+            );
+            confirmedReceiptId = Number(parsed.args.claimNftId);
+          }
+        } catch {
+          // Skip non-pool logs
+        }
+      }
+
+      const onChainPolicy = await queryFujiWithFallback(async (readProvider) => {
+        const poolContract = new ethers.Contract(
+          CONTRACT_ADDRESS,
+          CONTRACT_ABI,
+          readProvider
+        );
+        return poolContract.policies(BigInt(policy.id));
+      }).catch(() => null);
+
+      if (onChainPolicy) {
+        confirmedPayoutAvax = Number(
+          ethers.formatEther(onChainPolicy.payoutAmount)
+        );
+        if (Number(onChainPolicy.claimNftId) > 0) {
+          confirmedReceiptId = Number(onChainPolicy.claimNftId);
+        }
+      }
 
       await refreshContractData();
       showToast({
         type: "success",
-        title: `${attestation.isSimulated ? "TEST SIMULATION · " : ""}Payout & Claim NFT Minted (Policy #${policy.id})`,
+        title: `${attestation.isSimulated ? "TEST SIMULATION · " : ""}Payout Confirmed${confirmedReceiptId ? ` & Receipt NFT #${confirmedReceiptId}` : ""}`,
         message: attestation.isSimulated
-          ? `TEST SIMULATION (${Number(policy.payoutAmount).toFixed(3)} AVAX) settled on Fuji — NOT a genuine weather event.`
-          : `${Number(policy.payoutAmount).toFixed(3)} AVAX settled via Verified Open-Meteo Oracle.`,
+          ? `TEST SIMULATION: ${confirmedPayoutAvax.toFixed(4)} AVAX transferred (Policy #${policy.id} Status: Claimed) — NOT a genuine weather event.`
+          : `${confirmedPayoutAvax.toFixed(4)} AVAX paid out on Fuji (Policy #${policy.id} Status: Claimed) @ ${attestation.observedValue}.`,
         txHash: tx.hash,
       });
     } catch (err) {
@@ -1447,11 +1602,36 @@ export default function App() {
           isContractConfigured={isContractConfigured}
           onToggleSandbox={handleToggleSandbox}
           onConnectWallet={() => connectWallet(false)}
+          onDisconnectWallet={disconnectWallet}
           onSwitchAccount={() => connectWallet(true)}
           onSwitchNetwork={handleSwitchNetwork}
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+          {account &&
+            !sandboxMode &&
+            chainId &&
+            chainId.toLowerCase() !== FUJI_NETWORK.chainId.toLowerCase() && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E84142]/50 bg-[#E84142]/15 px-4 py-3 text-xs text-rose-100">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E84142]" />
+                  <div>
+                    <span className="font-semibold">
+                      Incorrect Network Detected ({chainId}):
+                    </span>{" "}
+                    AvaShield contracts operate on Avalanche Fuji Testnet (Chain ID 43113).
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSwitchNetwork}
+                  className="cursor-pointer rounded-xl bg-[#E84142] px-3.5 py-1.5 font-semibold text-white transition hover:brightness-110"
+                >
+                  Switch to Avalanche Fuji
+                </button>
+              </div>
+            )}
+
           {account && !sandboxMode && Number(walletBalance) === 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
               <div className="flex items-start gap-2.5">

@@ -389,6 +389,29 @@ export default function BuyPolicyForm({
           </div>
         )}
 
+        {/* Policy Conditions & Exclusions */}
+        <div className="rounded-xl border border-slate-800 bg-[#070D1B] p-3.5 text-[11px] text-slate-300">
+          <div className="font-bold uppercase tracking-wider text-slate-200">
+            Policy Terms &amp; Exclusions (Enforced On-Chain)
+          </div>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-400">
+            <li>
+              <strong>Trigger Floors:</strong> Heat &lt; 35°C and Rainfall &lt; 30 mm
+              are excluded (<code className="font-mono">ThresholdBelowActuarialFloor</code>).
+            </li>
+            <li>
+              <strong>Verified Data Only:</strong> Payouts evaluate UTC Open-Meteo
+              observations inside the {durationDays}-day coverage window; forecasts do
+              not qualify.
+            </li>
+            <li>
+              <strong>Ownership &amp; Caps:</strong> One settlement per policy ID,
+              claimable strictly by purchasing address, bounded by 80% single-policy
+              and 90% pool utilization limits.
+            </li>
+          </ul>
+        </div>
+
         <button
           type="submit"
           disabled={isBuying || isPaused}
@@ -400,7 +423,7 @@ export default function BuyPolicyForm({
               <span>
                 {sandboxMode
                   ? "Creating Sandbox Policy..."
-                  : "Minting Policy & NFT on Fuji..."}
+                  : "Confirming Tx & Retrieving Policy..."}
               </span>
             </>
           ) : (

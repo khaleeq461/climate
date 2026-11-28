@@ -9,6 +9,9 @@ import {
   Compass,
   Menu,
   X,
+  LogOut,
+  ExternalLink,
+  ChevronDown,
 } from "lucide-react";
 
 const NAV_TABS = [
@@ -33,17 +36,20 @@ export default function Navbar({
   isContractConfigured,
   onToggleSandbox,
   onConnectWallet,
+  onDisconnectWallet,
   onSwitchAccount,
   onSwitchNetwork,
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const isFuji = chainId?.toLowerCase() === "0xa869";
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+  const isFuji = !chainId || chainId.toLowerCase() === "0xa869";
 
   const formatAddress = (addr) =>
     addr ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : "";
 
   const handleSelectNav = (id) => {
     setMobileMenuOpen(false);
+    setWalletMenuOpen(false);
     onSelectTab(id);
   };
 
@@ -155,16 +161,16 @@ export default function Navbar({
             onClick={!isFuji && account ? onSwitchNetwork : undefined}
             title={
               !isFuji && account
-                ? "Switch wallet to Avalanche Fuji"
+                ? "Incorrect network — Click to switch to Avalanche Fuji (43113)"
                 : "Avalanche Fuji Testnet (43113)"
             }
             className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition md:flex ${
-              !account || isFuji
+              isFuji
                 ? "border-slate-800 bg-[#0B1324]/80 text-slate-200"
-                : "cursor-pointer border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                : "cursor-pointer border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
             }`}
           >
-            {!account || isFuji ? (
+            {isFuji ? (
               <>
                 <Radio className="h-3.5 w-3.5 text-[#E84142]" />
                 <span>Fuji</span>
@@ -177,28 +183,103 @@ export default function Navbar({
             )}
           </button>
 
-          {/* Connect / Switch Wallet */}
+          {/* Connect / Connected Wallet Dropdown */}
           {account ? (
-            <button
-              type="button"
-              onClick={onSwitchAccount}
-              disabled={isConnecting}
-              title={`Connected via ${walletLabel || "Browser Wallet"} — click to switch account`}
-              className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-[#0B1324] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:border-emerald-500/60 hover:bg-slate-900 disabled:opacity-60 sm:px-3"
-            >
-              <Wallet className="h-3.5 w-3.5 text-[#10B981]" />
-              <span className="font-mono">{formatAddress(account)}</span>
-              <span
-                className={`hidden rounded-md px-1.5 py-0.5 font-mono text-[10px] sm:inline ${
-                  Number(walletBalance) > 0
-                    ? "bg-[#10B981]/20 text-[#6ee7b7]"
-                    : "bg-amber-500/20 text-amber-300"
-                }`}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setWalletMenuOpen((prev) => !prev)}
+                disabled={isConnecting}
+                className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-[#0B1324] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:border-emerald-500/60 hover:bg-slate-900 disabled:opacity-60 sm:px-3"
               >
-                {Number(walletBalance || 0).toFixed(3)} AVAX
-              </span>
-              <RefreshCw className="hidden h-3 w-3 text-slate-400 sm:inline" />
-            </button>
+                <Wallet className="h-3.5 w-3.5 text-[#10B981]" />
+                <span className="font-mono">{formatAddress(account)}</span>
+                <span
+                  className={`hidden rounded-md px-1.5 py-0.5 font-mono text-[10px] sm:inline ${
+                    Number(walletBalance) > 0
+                      ? "bg-[#10B981]/20 text-[#6ee7b7]"
+                      : "bg-amber-500/20 text-amber-300"
+                  }`}
+                >
+                  {Number(walletBalance || 0).toFixed(3)} AVAX
+                </span>
+                <ChevronDown className="h-3 w-3 text-slate-400" />
+              </button>
+
+              {walletMenuOpen && (
+                <div className="glass-card absolute right-0 mt-2 w-64 rounded-2xl border border-slate-700 p-3 text-xs shadow-2xl">
+                  <div className="border-b border-slate-800 pb-2.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>{walletLabel || "Connected Wallet"}</span>
+                      <span
+                        className={`font-semibold ${
+                          isFuji ? "text-[#10B981]" : "text-amber-300"
+                        }`}
+                      >
+                        {isFuji ? "Avalanche Fuji" : `Chain ${chainId}`}
+                      </span>
+                    </div>
+                    <div className="mt-1 break-all font-mono text-[11px] text-white">
+                      {account}
+                    </div>
+                    <div className="mt-1 font-mono text-xs font-bold text-[#10B981]">
+                      {Number(walletBalance || 0).toFixed(4)} AVAX
+                    </div>
+                  </div>
+
+                  <div className="mt-2 space-y-1">
+                    {!isFuji && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWalletMenuOpen(false);
+                          onSwitchNetwork();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        <span>Switch to Avalanche Fuji</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletMenuOpen(false);
+                        onSwitchAccount();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-white/5"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-sky-400" />
+                      <span>Switch Wallet Account</span>
+                    </button>
+
+                    <a
+                      href={`https://testnet.snowtrace.io/address/${account}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setWalletMenuOpen(false)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-white/5"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-[#10B981]" />
+                      <span>View Wallet on Snowtrace</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletMenuOpen(false);
+                        onDisconnectWallet();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 font-semibold text-rose-300 hover:bg-rose-500/15"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Disconnect Wallet</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <button
               type="button"
@@ -208,7 +289,7 @@ export default function Navbar({
             >
               <Wallet className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
-                {isConnecting ? "Connecting..." : "Connect Wallet"}
+                {isConnecting ? "Connecting..." : "Connect MetaMask"}
               </span>
               <span className="sm:hidden">
                 {isConnecting ? "..." : "Connect"}

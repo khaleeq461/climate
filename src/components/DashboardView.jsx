@@ -59,6 +59,7 @@ export default function DashboardView({
   onGoToMarketplace,
 }) {
   const [subTab, setSubTab] = useState("policies");
+  const [policyFilter, setPolicyFilter] = useState("all");
   const [selectedPolicy, setSelectedPolicy] = useState(null);
   const [expandedCertId, setExpandedCertId] = useState(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -71,14 +72,34 @@ export default function DashboardView({
   const getHazardUnit = (hazardType) =>
     hazardType?.toLowerCase().includes("rain") ? "mm" : "°C";
 
+  const isPolicyExpired = (p) =>
+    Boolean(p.expired || (p.active && p.expiresAt > 0 && nowSec > p.expiresAt));
+
+  const activePoliciesList = policies.filter(
+    (p) => p.active && !p.claimed && !isPolicyExpired(p)
+  );
+  const expiredPoliciesList = policies.filter((p) => !p.claimed && isPolicyExpired(p));
+  const claimedPoliciesList = policies.filter((p) => p.claimed);
+
+  const filteredPolicies =
+    policyFilter === "active"
+      ? activePoliciesList
+      : policyFilter === "expired"
+        ? expiredPoliciesList
+        : policyFilter === "claimed"
+          ? claimedPoliciesList
+          : policies;
+
   const claimEvents = onChainEvents.filter((e) => e.type === "PayoutExecuted");
-  const activeCount = policies.filter((p) => p.active && !p.claimed && !(p.expiresAt > 0 && nowSec > p.expiresAt)).length;
-  const activeCoverTotal = policies
-    .filter((p) => p.active && !p.claimed && !(p.expiresAt > 0 && nowSec > p.expiresAt))
-    .reduce((sum, p) => sum + (Number(p.payoutAmount) || 0), 0);
-  const claimedTotal = policies
-    .filter((p) => p.claimed)
-    .reduce((sum, p) => sum + (Number(p.payoutAmount) || 0), 0);
+  const activeCount = activePoliciesList.length;
+  const activeCoverTotal = activePoliciesList.reduce(
+    (sum, p) => sum + (Number(p.payoutAmount) || 0),
+    0
+  );
+  const claimedTotal = claimedPoliciesList.reduce(
+    (sum, p) => sum + (Number(p.payoutAmount) || 0),
+    0
+  );
 
   return (
     <div className="animate-fade-up space-y-6">
@@ -175,7 +196,40 @@ export default function DashboardView({
             </div>
           ) : (
             <div className="space-y-4">
-              {policies.map((policy) => {
+              {/* Filter Active / Expired / Paid Out Policies */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <span className="text-xs font-semibold text-slate-300">
+                  Policy Lifecycle Filter
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "all", label: `All (${policies.length})` },
+                    { id: "active", label: `Active (${activePoliciesList.length})` },
+                    { id: "expired", label: `Expired (${expiredPoliciesList.length})` },
+                    { id: "claimed", label: `Paid Out (${claimedPoliciesList.length})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setPolicyFilter(f.id)}
+                      className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                        policyFilter === f.id
+                          ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40"
+                          : "bg-slate-900/70 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredPolicies.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-800 bg-[#070D1B] p-6 text-center text-xs text-slate-400">
+                  No policies match the selected status filter.
+                </div>
+              ) : (
+                filteredPolicies.map((policy) => {
                 const unit = getHazardUnit(policy.hazardType);
                 const isRain = unit === "mm";
                 const w = weatherByCity[policy.city];
@@ -346,79 +400,128 @@ export default function DashboardView({
                       </div>
                     </div>
 
-                    {/* Action Bar */}
+                    {/* Claim Eligibility Conditions & Action Bar */}
                     {policy.active && !policy.claimed && (
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3.5">
-                        {isExpiredByClock ? (
-                          <>
-                            <span className="text-xs text-amber-300">
-                              Policy window ended—release reserved pool
-                              liquidity.
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onExpirePolicy(policy)}
-                              disabled={isExpiring}
-                              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-60"
+                      <div className="mt-4 space-y-3 border-t border-slate-800 pt-3.5">
+                        <div className="grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
+                          <div className="rounded-lg bg-[#050A14] px-2.5 py-1.5">
+                            <span className="text-slate-400">Owner Match:</span>{" "}
+                            <strong className="text-[#10B981]">
+                              {sandboxMode ||
+                              policy.holder?.toLowerCase() === account?.toLowerCase()
+                                ? "Verified"
+                                : "Mismatch"}
+                            </strong>
+                          </div>
+                          <div className="rounded-lg bg-[#050A14] px-2.5 py-1.5">
+                            <span className="text-slate-400">Time Window:</span>{" "}
+                            <strong
+                              className={
+                                isExpiredByClock ? "text-amber-300" : "text-[#10B981]"
+                              }
                             >
-                              {isExpiring && (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              )}
-                              <span>Release Expired Liability</span>
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <span className="text-[11px] text-slate-400">
-                              {isBreached
-                                ? "Verified Open-Meteo reading breaches threshold — eligible for live oracle settlement."
-                                : "Live weather below trigger. Judges can run a TEST SIMULATION (stamped synthetic on-chain):"}
-                            </span>
+                              {isExpiredByClock ? "Expired" : "Active"}
+                            </strong>
+                          </div>
+                          <div className="rounded-lg bg-[#050A14] px-2.5 py-1.5">
+                            <span className="text-slate-400">Live Trigger:</span>{" "}
+                            <strong
+                              className={
+                                isBreached ? "text-[#10B981]" : "text-slate-300"
+                              }
+                            >
+                              {isBreached ? "Eligible Now" : "Not Breached"}
+                            </strong>
+                          </div>
+                          <div className="rounded-lg bg-[#050A14] px-2.5 py-1.5">
+                            <span className="text-slate-400">Oracle Path:</span>{" "}
+                            <strong className="text-sky-300">/api/oracle-attest</strong>
+                          </div>
+                        </div>
 
-                            <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          {isExpiredByClock ? (
+                            <>
+                              <span className="text-xs text-amber-300">
+                                Policy window ended—release reserved pool
+                                liquidity.
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => onClaimWithOracle(policy, "live")}
-                                disabled={isTriggering}
-                                className={`flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition disabled:opacity-50 ${
-                                  isBreached
-                                    ? "bg-[#10B981] text-slate-950 hover:brightness-110"
-                                    : "border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
-                                }`}
+                                onClick={() => onExpirePolicy(policy)}
+                                disabled={isExpiring}
+                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-60"
                               >
-                                {isTriggering ? (
+                                {isExpiring && (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <ShieldCheck className="h-3.5 w-3.5" />
-                                )}
-                                <span>Claim via Live Oracle</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onClaimWithOracle(policy, "simulate")
-                                }
-                                disabled={isTriggering}
-                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-60"
-                              >
-                                {isTriggering ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
-                                ) : (
-                                  <FlaskConical className="h-3.5 w-3.5 text-amber-300" />
                                 )}
                                 <span>
-                                  TEST SIMULATION (+10 {unit})
+                                  {isExpiring
+                                    ? "Confirming Release..."
+                                    : "Release Expired Liability"}
                                 </span>
                               </button>
-                            </div>
-                          </>
-                        )}
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-[11px] text-slate-400">
+                                {isBreached
+                                  ? "Verified Open-Meteo reading breaches threshold — eligible for live oracle settlement."
+                                  : "Live weather below trigger. Judges can run a TEST SIMULATION (stamped synthetic on-chain):"}
+                              </span>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => onClaimWithOracle(policy, "live")}
+                                  disabled={isTriggering}
+                                  className={`flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                                    isBreached
+                                      ? "bg-[#10B981] text-slate-950 hover:brightness-110"
+                                      : "border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
+                                  }`}
+                                >
+                                  {isTriggering ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <ShieldCheck className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>
+                                    {isTriggering
+                                      ? "Attesting & Confirming..."
+                                      : "Claim via Live Oracle"}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onClaimWithOracle(policy, "simulate")
+                                  }
+                                  disabled={isTriggering}
+                                  className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-60"
+                                >
+                                  {isTriggering ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                                  ) : (
+                                    <FlaskConical className="h-3.5 w-3.5 text-amber-300" />
+                                  )}
+                                  <span>
+                                    {isTriggering
+                                      ? "Processing..."
+                                      : `TEST SIMULATION (+10 ${unit})`}
+                                  </span>
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
                 );
-              })}
+              })
+            )}
             </div>
           )}
         </div>
