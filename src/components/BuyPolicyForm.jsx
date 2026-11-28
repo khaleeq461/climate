@@ -8,6 +8,7 @@ import {
   Zap,
   AlertTriangle,
   LocateFixed,
+  Clock,
 } from "lucide-react";
 import {
   PAKISTAN_CITIES,
@@ -15,7 +16,13 @@ import {
   PROTECTION_PRESETS,
 } from "../constants/climateData";
 
-const PREMIUM_PRESETS = ["0.02", "0.05", "0.10"];
+const PREMIUM_PRESETS = ["0.01", "0.02", "0.05"];
+const DURATION_OPTIONS = [
+  { days: 7, label: "7 Days" },
+  { days: 14, label: "14 Days" },
+  { days: 30, label: "30 Days" },
+  { days: 60, label: "60 Days" },
+];
 
 export default function BuyPolicyForm({
   cities = PAKISTAN_CITIES,
@@ -27,12 +34,15 @@ export default function BuyPolicyForm({
   onChangeThreshold,
   premium,
   onChangePremium,
-  poolBalance,
+  durationDays,
+  onChangeDurationDays,
+  freeLiquidity,
   weatherByCity,
   weatherLoading,
   isLocating,
   isBuying,
   sandboxMode,
+  isPaused,
   onDetectLocation,
   onApplyPreset,
   onPurchasePolicy,
@@ -46,16 +56,18 @@ export default function BuyPolicyForm({
   const payoutNum =
     !Number.isNaN(numericPremium) && numericPremium > 0 ? numericPremium * 4 : 0;
   const payoutPreview = payoutNum.toFixed(2);
-  const poolAfterPremium = (Number(poolBalance) || 0) + (numericPremium || 0);
-  const insufficientPool = payoutNum > 0 && payoutNum > poolAfterPremium;
+  const freePlusPremium =
+    (Number(freeLiquidity) || 0) + (numericPremium || 0);
+  const insufficientPool = payoutNum > 0 && payoutNum > freePlusPremium;
 
   return (
     <div className="glass-card rounded-2xl p-6">
       <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
         <div>
-          <h2 className="text-lg font-bold text-white">Buy Micro-Insurance</h2>
+          <h2 className="text-lg font-bold text-white">Configure Policy</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Configure city, parametric trigger, and micro-premium in AVAX.
+            Mints a soulbound ERC-721 Policy NFT and reserves 4x coverage from
+            unreserved pool liquidity.
           </p>
         </div>
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E84142]/15 text-[#E84142] ring-1 ring-[#E84142]/30">
@@ -132,9 +144,8 @@ export default function BuyPolicyForm({
             ))}
           </select>
 
-          {/* Mini live weather bar for selected city */}
           <div className="mt-2.5 flex items-center justify-between rounded-xl border border-white/5 bg-slate-900/50 px-3 py-2 text-xs text-slate-300">
-            <span className="text-slate-400">Live Open-Meteo Reading:</span>
+            <span className="text-slate-400">Live Observed Reading:</span>
             {cityWeather &&
             (cityWeather.temperature !== null ||
               cityWeather.precipitation !== null) ? (
@@ -224,7 +235,10 @@ export default function BuyPolicyForm({
               max={hazardObj.maxThreshold}
               value={Math.min(
                 hazardObj.maxThreshold,
-                Math.max(hazardObj.minThreshold, Number(threshold) || hazardObj.defaultThreshold)
+                Math.max(
+                  hazardObj.minThreshold,
+                  Number(threshold) || hazardObj.defaultThreshold
+                )
               )}
               onChange={(e) => onChangeThreshold(e.target.value)}
               aria-label="Adjust trigger threshold slider"
@@ -261,7 +275,7 @@ export default function BuyPolicyForm({
               id="premium-input"
               type="number"
               min="0.001"
-              step="0.01"
+              step="0.005"
               required
               value={premium}
               onChange={(e) => onChangePremium(e.target.value)}
@@ -270,11 +284,38 @@ export default function BuyPolicyForm({
           </div>
         </div>
 
+        {/* Coverage Duration */}
+        <div>
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <Clock className="h-3.5 w-3.5 text-sky-400" />
+            <span>Coverage Expiration Window</span>
+          </div>
+          <div className="grid grid-cols-4 gap-2">
+            {DURATION_OPTIONS.map((opt) => (
+              <button
+                key={opt.days}
+                type="button"
+                onClick={() => onChangeDurationDays(opt.days)}
+                className={`cursor-pointer rounded-xl border py-2 text-xs font-semibold transition ${
+                  durationDays === opt.days
+                    ? "border-sky-400/60 bg-sky-500/20 text-white"
+                    : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* 4x Coverage Banner */}
         <div className="flex items-center justify-between rounded-xl border border-[#10B981]/35 bg-[#10B981]/10 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#10B981]">
             <Sparkles className="h-4 w-4 shrink-0" />
-            <span>Instant Coverage Payout: {payoutPreview} AVAX (4x)</span>
+            <span>
+              4x Policy Payout: {payoutPreview} AVAX (if eligible &amp;
+              attested)
+            </span>
           </div>
           <span className="rounded-md bg-[#10B981]/20 px-2 py-0.5 font-mono text-[11px] font-bold text-[#10B981]">
             4.0x
@@ -285,17 +326,25 @@ export default function BuyPolicyForm({
           <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <span>
-              Pool balance ({Number(poolBalance).toFixed(3)} AVAX) is below the{" "}
-              {payoutPreview} AVAX payout requirement. Click{" "}
-              <strong>Fund Pool (+0.2 AVAX)</strong> first.
+              Unreserved free pool liquidity ({Number(freeLiquidity).toFixed(3)}{" "}
+              AVAX) cannot reserve a {payoutPreview} AVAX payout. Lower premium
+              (e.g. 0.01–0.02 AVAX) or fund the pool first.
             </span>
           </div>
         )}
 
-        {/* Submit Button */}
+        {isPaused && (
+          <div className="flex items-start gap-2 rounded-xl border border-[#E84142]/45 bg-[#E84142]/15 px-3.5 py-2.5 text-xs text-rose-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E84142]" />
+            <span>
+              Protocol is currently emergency-paused by contract governance.
+            </span>
+          </div>
+        )}
+
         <button
           type="submit"
-          disabled={isBuying}
+          disabled={isBuying || isPaused}
           className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-5 py-3 text-sm font-bold text-white shadow-lg shadow-[#E84142]/25 ring-1 ring-white/15 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isBuying ? (
@@ -304,14 +353,16 @@ export default function BuyPolicyForm({
               <span>
                 {sandboxMode
                   ? "Creating Sandbox Policy..."
-                  : "Confirming Policy on Avalanche..."}
+                  : "Minting Policy & NFT on Fuji..."}
               </span>
             </>
           ) : (
             <>
               <ShieldPlus className="h-4 w-4" />
               <span>
-                {sandboxMode ? "Purchase Policy (Sandbox)" : "Purchase Policy"}
+                {sandboxMode
+                  ? "Purchase Policy (Sandbox)"
+                  : "Purchase Policy & Mint NFT"}
               </span>
             </>
           )}

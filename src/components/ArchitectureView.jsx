@@ -5,184 +5,266 @@ import {
   ExternalLink,
   Globe,
   Layers,
+  Lock,
+  ShieldAlert,
   ShieldCheck,
   Terminal,
 } from "lucide-react";
-import { CONTRACT_ADDRESS } from "../contractConfig";
+import {
+  CONTRACT_ADDRESS,
+  CERTIFICATE_CONTRACT_ADDRESS,
+  ORACLE_SIGNER_ADDRESS,
+} from "../contractConfig";
 
-export default function ArchitectureView({ poolBalance, onLaunchApp }) {
+export default function ArchitectureView({ poolStats, onLaunchMarketplace }) {
   return (
     <div className="space-y-8 pb-6">
-      {/* Header Banner */}
+      {/* Architecture Overview */}
       <section className="glass-card rounded-3xl p-6 sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <span className="text-xs font-bold uppercase tracking-widest text-[#10B981]">
-              Technical &amp; Impact Brief for Judges
+              Security, Oracle Trust Model &amp; Architecture
             </span>
             <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">
-              System Architecture &amp; Scalability Roadmap
+              Verifiable Parametric Architecture
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-slate-300">
-              Built on Avalanche Fuji C-Chain with Solidity ^0.8.20, Ethers.js v6,
-              EIP-6963 multi-wallet discovery, and Open-Meteo real-time
-              meteorological telemetry.
+              AvaShield separates untrusted client rendering from signed backend
+              meteorological attestations and deterministic on-chain settlement.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={onLaunchApp}
+            onClick={onLaunchMarketplace}
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-[#E84142] to-[#c92a2b] px-5 py-3 text-xs font-bold text-white shadow-lg shadow-[#E84142]/25 transition hover:brightness-110"
           >
-            <span>Open Live dApp</span>
+            <span>Open Marketplace</span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
 
-        {/* 4-Layer Architecture Pipeline */}
         <div className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-4">
           <div className="glass-card-subtle rounded-2xl p-4">
             <Globe className="h-5 w-5 text-sky-400" />
             <h3 className="mt-3 text-sm font-bold text-white">
-              1. Client &amp; GPS Telemetry
+              1. React + Open-Meteo UI
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              React + Tailwind dark UI resolves user GPS coordinates via browser
-              Geolocation + BigDataCloud and renders the Indus-Basin radar map.
+              Separates real observed readings from predictive forecasts, maps
+              GPS hubs, and queries read-only Fuji state via multi-RPC fallback.
             </p>
           </div>
 
           <div className="glass-card-subtle rounded-2xl p-4">
             <Cpu className="h-5 w-5 text-[#10B981]" />
             <h3 className="mt-3 text-sm font-bold text-white">
-              2. Weather Risk Analyzer
+              2. Authorized Oracle Backend
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Open-Meteo streams 60s current readings and 5-day forecasts to score
-              heat/flood proximity and recommend parametric thresholds.
+              Fetches live Open-Meteo observations server-side, checks policy
+              eligibility, and signs EIP-191 attestations with{" "}
+              <code className="font-mono">ORACLE_PRIVATE_KEY</code>.
             </p>
           </div>
 
           <div className="glass-card-subtle rounded-2xl p-4">
             <Terminal className="h-5 w-5 text-[#E84142]" />
             <h3 className="mt-3 text-sm font-bold text-white">
-              3. Ethers v6 &amp; EIP-6963
+              3. AvaShieldV2 Pool Contract
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Multi-RPC fallback pre-estimates gas and catches reverts before
-              MetaMask signs via EIP-6963 provider routing.
+              Verifies ECDSA signature, timestamp freshness, replay nonce,
+              policy window, and threshold before releasing 4x AVAX.
             </p>
           </div>
 
           <div className="glass-card-subtle rounded-2xl p-4">
             <Database className="h-5 w-5 text-amber-400" />
             <h3 className="mt-3 text-sm font-bold text-white">
-              4. AvaShield.sol Pool
+              4. AvaShieldCertificate ERC-721
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Stores policies on-chain, enforces 4x solvency (`payout = 4 *
-              premium`), verifies threshold breach, and settles AVAX directly.
+              Issues soulbound Policy NFTs upon purchase and immutable Claim
+              Receipt NFTs upon verified settlement with zero on-chain PII.
             </p>
           </div>
         </div>
       </section>
 
-      {/* Comparison Table */}
+      {/* Oracle Trust Model & Limitations */}
       <section className="glass-card rounded-3xl p-6 sm:p-8">
-        <h2 className="text-xl font-bold text-white">
-          Traditional Indemnity Insurance vs. AvaShield
-        </h2>
-        <div className="mt-5 overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-white/10 text-slate-400">
-                <th className="py-3 pr-4 font-semibold uppercase tracking-wider">
-                  Dimension
-                </th>
-                <th className="py-3 pr-4 font-semibold uppercase tracking-wider">
-                  Traditional Insurance
-                </th>
-                <th className="py-3 font-semibold uppercase tracking-wider text-[#10B981]">
-                  AvaShield (Avalanche)
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5 text-slate-300">
-              <tr>
-                <td className="py-3.5 pr-4 font-semibold text-white">
-                  Claim Settlement Time
-                </td>
-                <td className="py-3.5 pr-4 text-slate-400">60 – 180 days</td>
-                <td className="py-3.5 font-semibold text-[#6ee7b7]">
-                  &lt; 1 second (Avalanche finality)
-                </td>
-              </tr>
-              <tr>
-                <td className="py-3.5 pr-4 font-semibold text-white">
-                  Minimum Premium
-                </td>
-                <td className="py-3.5 pr-4 text-slate-400">
-                  High annual minimum
-                </td>
-                <td className="py-3.5 font-semibold text-[#6ee7b7]">
-                  Micro-premiums (0.01 – 0.05 AVAX)
-                </td>
-              </tr>
-              <tr>
-                <td className="py-3.5 pr-4 font-semibold text-white">
-                  Verification Mechanism
-                </td>
-                <td className="py-3.5 pr-4 text-slate-400">
-                  Manual field adjusters &amp; paperwork
-                </td>
-                <td className="py-3.5 font-semibold text-[#6ee7b7]">
-                  Objective Open-Meteo parametric triggers
-                </td>
-              </tr>
-              <tr>
-                <td className="py-3.5 pr-4 font-semibold text-white">
-                  Pool Transparency
-                </td>
-                <td className="py-3.5 pr-4 text-slate-400">
-                  Opaque corporate balance sheet
-                </td>
-                <td className="py-3.5 font-semibold text-[#6ee7b7]">
-                  100% public on Snowtrace ({Number(poolBalance).toFixed(4)} AVAX)
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="h-5 w-5 text-amber-400" />
+          <h2 className="text-xl font-bold text-white">
+            Oracle Trust Model &amp; Honest Limitations
+          </h2>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="glass-card-subtle rounded-2xl p-4 text-xs leading-relaxed text-slate-300">
+            <h3 className="font-bold text-white">
+              How Payout Authorization Works
+            </h3>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
+              <li>
+                Frontend weather readings are{" "}
+                <strong>never trusted for payouts</strong>.
+              </li>
+              <li>
+                The serverless endpoint{" "}
+                <code className="font-mono text-sky-300">
+                  /api/oracle-attest
+                </code>{" "}
+                independently queries Open-Meteo and checks policy state on
+                Avalanche Fuji before signing an EIP-191 digest bound to{" "}
+                <code className="font-mono">chainId</code>,{" "}
+                <code className="font-mono">contractAddress</code>,{" "}
+                <code className="font-mono">policyId</code>,{" "}
+                <code className="font-mono">holder</code>,{" "}
+                <code className="font-mono">observedTimestamp</code>, and{" "}
+                <code className="font-mono">isSimulated</code>.
+              </li>
+              <li>
+                Controlled testnet simulations are tagged{" "}
+                <code className="font-mono text-amber-300">
+                  isSimulated = true
+                </code>{" "}
+                on-chain in both <code className="font-mono">PayoutExecuted</code>{" "}
+                and the Claim Receipt NFT.
+              </li>
+            </ul>
+          </div>
+
+          <div className="glass-card-subtle rounded-2xl p-4 text-xs leading-relaxed text-slate-300">
+            <h3 className="font-bold text-amber-200">
+              Current Testnet Limitations (Documented)
+            </h3>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
+              <li>
+                <strong>Single Authorized Signer:</strong> Currently uses one
+                authorized backend ECDSA signer (
+                <code className="font-mono text-[11px]">
+                  {ORACLE_SIGNER_ADDRESS}
+                </code>
+                ), which represents a single point of trust compared to
+                decentralized Chainlink DON quorum feeds.
+              </li>
+              <li>
+                <strong>Static Hosting vs Serverless:</strong>{" "}
+                <code className="font-mono">/api/oracle-attest</code> runs in
+                local dev and Vercel Serverless Functions; pure static hosts
+                (like GitHub Pages) cannot sign oracle attestations.
+              </li>
+              <li>
+                <strong>NFT Metadata Pinning:</strong> Defaults to verifiable
+                on-chain Base64 JSON <code className="font-mono">tokenURI</code>
+                ; live IPFS pinning activates when{" "}
+                <code className="font-mono">PINATA_JWT</code> is supplied.
+              </li>
+            </ul>
+          </div>
         </div>
       </section>
 
-      {/* Verified Contract + Roadmap */}
+      {/* Security Controls Matrix */}
+      <section className="glass-card rounded-3xl p-6 sm:p-8">
+        <div className="flex items-center gap-2">
+          <Lock className="h-5 w-5 text-[#10B981]" />
+          <h2 className="text-xl font-bold text-white">
+            Smart Contract Security Controls (Tested via Automated EVM Suite)
+          </h2>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            {
+              title: "ReentrancyGuard + CEI",
+              desc: "Mutex lock + Effects-before-Interactions prevents recursive drain during AVAX transfers.",
+            },
+            {
+              title: "ECDSA & Replay Guard",
+              desc: "Malleability-hardened ecrecover plus usedAttestations[digest] blocks signature reuse.",
+            },
+            {
+              title: "4x Solvency Accounting",
+              desc: "totalReservedLiability enforces 100% backing across all open policies before issuance.",
+            },
+            {
+              title: "Policy Expiration",
+              desc: "Policies carry explicit expiresAt; expirePolicy() releases unspent liability after expiry.",
+            },
+            {
+              title: "Soulbound Policy NFTs",
+              desc: "ERC-721 transferFrom/safeTransferFrom/approve revert while soulbound == true; duplicate mints blocked.",
+            },
+            {
+              title: "Emergency Pausable",
+              desc: "Governance can pause policy purchases and claims immediately if an oracle key is rotated.",
+            },
+          ].map((item) => (
+            <div
+              key={item.title}
+              className="glass-card-subtle rounded-2xl p-4"
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <ShieldCheck className="h-4 w-4 text-[#10B981]" />
+                <span>{item.title}</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                {item.desc}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Verified Contract Addresses & Scalability */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="glass-card rounded-3xl p-6">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-[#10B981]" />
-            <h2 className="text-lg font-bold text-white">
-              Verified Fuji Deployment
-            </h2>
-          </div>
-          <p className="mt-2 text-xs text-slate-400">
-            Every risk pool deposit, policy purchase, and 4x parametric payout is
-            publicly auditable on Avalanche Fuji Snowtrace:
-          </p>
-          <div className="mt-4 rounded-xl border border-white/10 bg-slate-900/80 p-4">
-            <div className="text-[11px] text-slate-400">Contract Address</div>
-            <div className="mt-1 break-all font-mono text-xs font-semibold text-white">
-              {CONTRACT_ADDRESS}
+          <h2 className="text-lg font-bold text-white">
+            Verified Avalanche Fuji Contracts
+          </h2>
+          <div className="mt-4 space-y-3 text-xs">
+            <div className="rounded-xl border border-white/10 bg-slate-900/80 p-3.5">
+              <div className="text-slate-400">
+                AvaShieldV2 Risk Pool ({Number(poolStats.poolBalance).toFixed(4)}{" "}
+                AVAX)
+              </div>
+              <div className="mt-1 break-all font-mono font-semibold text-white">
+                {CONTRACT_ADDRESS}
+              </div>
+              <a
+                href={`https://testnet.snowtrace.io/address/${CONTRACT_ADDRESS}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 inline-flex items-center gap-1 font-semibold text-[#10B981] hover:underline"
+              >
+                <span>View on Snowtrace</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
-            <a
-              href={`https://testnet.snowtrace.io/address/${CONTRACT_ADDRESS}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#10B981]/35 bg-[#10B981]/15 px-3 py-1.5 text-xs font-semibold text-[#6ee7b7] transition hover:bg-[#10B981]/25"
-            >
-              <span>Inspect Contract on Snowtrace</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+
+            {CERTIFICATE_CONTRACT_ADDRESS && (
+              <div className="rounded-xl border border-white/10 bg-slate-900/80 p-3.5">
+                <div className="text-slate-400">
+                  AvaShieldCertificate (ERC-721)
+                </div>
+                <div className="mt-1 break-all font-mono font-semibold text-white">
+                  {CERTIFICATE_CONTRACT_ADDRESS}
+                </div>
+                <a
+                  href={`https://testnet.snowtrace.io/address/${CERTIFICATE_CONTRACT_ADDRESS}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 font-semibold text-sky-300 hover:underline"
+                >
+                  <span>View NFT Contract on Snowtrace</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
           </div>
         </section>
 
@@ -190,30 +272,30 @@ export default function ArchitectureView({ poolBalance, onLaunchApp }) {
           <div className="flex items-center gap-2">
             <Layers className="h-5 w-5 text-[#E84142]" />
             <h2 className="text-lg font-bold text-white">
-              Production Expansion Roadmap
+              Global Scalability Roadmap
             </h2>
           </div>
           <ul className="mt-4 space-y-3 text-xs text-slate-300">
             <li className="rounded-xl border border-white/5 bg-slate-900/60 p-3">
               <strong className="text-white">
-                Phase 1 · Avalanche Fuji Pilot:
+                Phase 1 · Avalanche Fuji Validation:
               </strong>{" "}
-              5 high-risk Pakistani cities + live GPS weather risk engine + 4x
-              AVAX pool.
+              End-to-end parametric policies, backend EIP-191 oracle, and
+              soulbound Policy/Claim NFTs.
             </li>
             <li className="rounded-xl border border-white/5 bg-slate-900/60 p-3">
               <strong className="text-white">
-                Phase 2 · Decentralized Oracle Consensus:
+                Phase 2 · Multi-Oracle &amp; USDC Pools:
               </strong>{" "}
-              Chainlink Functions / multi-station weather signatures + USDC
-              stablecoin premiums to eliminate token volatility for farmers.
+              Chainlink Functions / multi-provider weather quorum + stablecoin
+              denominated coverage to eliminate AVAX price volatility.
             </li>
             <li className="rounded-xl border border-white/5 bg-slate-900/60 p-3">
               <strong className="text-white">
-                Phase 3 · Regional Avalanche Subnet:
+                Phase 3 · Institutional Avalanche L1 / Subnet:
               </strong>{" "}
-              Dedicated climate reinsurance pools for NGOs, microfinance banks,
-              and agri-cooperatives across South Asia &amp; MENA.
+              Dedicated reinsurance pools across South Asia, MENA, and East
+              Africa partnering with NGOs and agri-microfinance lenders.
             </li>
           </ul>
         </section>

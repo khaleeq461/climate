@@ -2,7 +2,7 @@ export async function fetchCityForecast(city) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,precipitation_sum&forecast_days=5&timezone=auto`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,precipitation_sum&past_days=3&forecast_days=5&timezone=auto`;
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
@@ -16,11 +16,18 @@ export async function fetchCityForecast(city) {
       ? dailyRaw.precipitation_sum
       : [];
 
-    const daily = dailyTimes.map((dateStr, idx) => ({
+    const observedAtIso = current?.time || new Date().toISOString();
+    const todayDate = String(observedAtIso).slice(0, 10);
+
+    const allDays = dailyTimes.map((dateStr, idx) => ({
       date: dateStr,
       maxTemp: typeof dailyTemps[idx] === "number" ? dailyTemps[idx] : null,
       rainSum: typeof dailyRains[idx] === "number" ? dailyRains[idx] : null,
+      kind: dateStr < todayDate ? "observed" : "forecast",
     }));
+
+    const historical = allDays.filter((d) => d.kind === "observed");
+    const forecast = allDays.filter((d) => d.kind === "forecast");
 
     return {
       name: city.name,
@@ -40,7 +47,11 @@ export async function fetchCityForecast(city) {
         typeof current?.wind_speed_10m === "number"
           ? current.wind_speed_10m
           : null,
-      daily,
+      observedAtIso,
+      timezone: data?.timezone_abbreviation || data?.timezone || "UTC",
+      sourceAttribution: "Open-Meteo Weather API (ECMWF / GFS Telemetry)",
+      historical,
+      daily: forecast.length > 0 ? forecast : allDays,
     };
   } finally {
     clearTimeout(timeoutId);
@@ -142,11 +153,9 @@ export function analyzeCityWeather(city, weather) {
     dailyRainSums.reduce((acc, v) => acc + v, 0).toFixed(1)
   );
 
-  // Compute proximity ratios relative to default parametric thresholds (40C / 50mm)
   const heatPct = Math.min(100, Math.max(0, Math.round((peakTemp5d / 40) * 100)));
   const rainPct = Math.min(100, Math.max(0, Math.round((peakRain5d / 50) * 100)));
 
-  // Apparent humidity stress bonus when hot
   const humidityStress = peakTemp5d >= 32 && humidity >= 65 ? 8 : 0;
   const rawScore = Math.max(heatPct, rainPct) + humidityStress;
   const riskScore = Math.min(100, Math.max(5, rawScore));
@@ -164,15 +173,15 @@ export function analyzeCityWeather(city, weather) {
 
   let advisory;
   if (peakRain5d >= 50 || currentRain >= 50) {
-    advisory = `Critical rainfall outlook (${peakRain5d} mm peak) in ${city?.name}. Heavy Rainfall parametric trigger (≥ 50 mm) is actively threatened.`;
+    advisory = `Critical rainfall forecast (${peakRain5d} mm projected peak) in ${city?.name}. Heavy Rainfall parametric trigger (≥ 50 mm) is threatened.`;
   } else if (peakTemp5d >= 40 || currentTemp >= 40) {
-    advisory = `Extreme heat threshold warning (${peakTemp5d}°C 5-day peak) in ${city?.name}. Extreme Heat cover (≥ 40°C) is strongly advised.`;
+    advisory = `Extreme heat alert (${peakTemp5d}°C projected peak) in ${city?.name}. Extreme Heat cover (≥ 40°C) is strongly advised.`;
   } else if (rainDominant && peakRain5d >= 15) {
-    advisory = `Incoming moisture detected (${totalRain5d} mm cumulative 5-day rain). Watch monsoon trigger levels for ${city?.name}.`;
+    advisory = `Incoming rainfall forecast (${totalRain5d} mm cumulative 5-day rain). Watch monsoon trigger levels for ${city?.name}.`;
   } else if (peakTemp5d >= 32) {
-    advisory = `Warm conditions peaking at ${peakTemp5d}°C over the next 5 days (${heatPct}% of 40°C trigger). Preventive heat coverage available.`;
+    advisory = `Warm conditions peaking at ${peakTemp5d}°C over the 5-day forecast (${heatPct}% of 40°C trigger). Preventive heat coverage available.`;
   } else {
-    advisory = `Stable seasonal weather in ${city?.name} (5-day peak ${peakTemp5d}°C, ${totalRain5d} mm rain). Good window to lock affordable preventive cover.`;
+    advisory = `Stable observed conditions in ${city?.name} (5-day forecast peak ${peakTemp5d}°C, ${totalRain5d} mm rain). Good window to lock preventive cover.`;
   }
 
   return {

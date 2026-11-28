@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --test tests/avashield.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "dotenv": "^18.0.10",
+    "ganache": "^7.9.2",
     "oxlint": "^1.94.0",
     "solc": "^0.8.39",
     "tailwindcss": "^4.3.5",
