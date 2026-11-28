@@ -1800,9 +1800,30 @@ export default function App() {
               account={account}
               chainId={chainId}
               walletBalance={walletBalance}
+              cities={monitoredCities}
               weatherByCity={weatherByCity}
               policies={effectivePolicies}
               certificates={effectiveCertificates}
+              poolStats={effectivePoolStats}
+              livePoolStats={poolStats}
+              oracleStatus={oracleStatus}
+              sandboxMode={sandboxMode}
+              onSetSandboxMode={(nextMode) => {
+                setSandboxMode(nextMode);
+                showToast({
+                  type: "success",
+                  title: nextMode
+                    ? "Controlled Simulation Mode Enabled"
+                    : "Live Avalanche Fuji Testnet Mode Active",
+                  message: nextMode
+                    ? "Isolated local sandbox active — zero on-chain AVAX spent or counted as real payouts."
+                    : "Connected to verified Avalanche Fuji (43113) smart contracts.",
+                  isSandbox: nextMode,
+                });
+              }}
+              onConnectWallet={() => connectWallet(false)}
+              onSwitchNetwork={handleSwitchNetwork}
+              onRefreshWeather={fetchAllWeather}
               onNavigate={handleSelectTab}
             />
           )}
